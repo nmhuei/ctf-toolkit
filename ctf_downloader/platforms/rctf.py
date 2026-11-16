@@ -151,6 +151,36 @@ class RCTFPlatform(BasePlatform):
     def __init__(self, base_url: str, session: requests.Session):
         super().__init__(base_url, session)
         self.ctf_info.platform_type = "rctf"
+        self._raw_team_token: Optional[str] = None
+        self._team_token_exchanged: bool = False
+
+    def _ensure_authenticated(self) -> None:
+        if self._team_token_exchanged:
+            return
+        auth_header = self.session.headers.get("Authorization", "")
+        extracted_token = self._raw_team_token
+        if not extracted_token:
+            if auth_header.startswith("Bearer "):
+                extracted_token = auth_header.split("Bearer ")[1].strip()
+            elif auth_header:
+                extracted_token = auth_header.strip()
+
+        if extracted_token:
+            try:
+                login_resp = self.session.post(
+                    f"{self.base_url}/api/v1/auth/login",
+                    json={"teamToken": extracted_token},
+                    timeout=10
+                )
+                if login_resp.status_code == 200:
+                    l_data = login_resp.json()
+                    if l_data.get("kind") == "goodLogin" and l_data.get("data", {}).get("authToken"):
+                        new_auth = l_data["data"]["authToken"]
+                        self._raw_team_token = extracted_token
+                        self.session.headers["Authorization"] = f"Bearer {new_auth}"
+                        self._team_token_exchanged = True
+            except Exception:
+                pass
 
     def _extract_title(self) -> None:
         try:
@@ -174,30 +204,8 @@ class RCTFPlatform(BasePlatform):
         """
         self._extract_title()
 
-        # 1. Try exchanging token if provided in session or URL
-        auth_header = self.session.headers.get("Authorization", "")
-        extracted_token = None
-
-        if auth_header.startswith("Bearer "):
-            extracted_token = auth_header.split("Bearer ")[1].strip()
-        elif auth_header:
-            extracted_token = auth_header.strip()
-
-        # If we have a token, attempt teamToken login first
-        if extracted_token:
-            try:
-                login_resp = self.session.post(
-                    f"{self.base_url}/api/v1/auth/login",
-                    json={"teamToken": extracted_token},
-                    timeout=10
-                )
-                if login_resp.status_code == 200:
-                    l_data = login_resp.json()
-                    if l_data.get("kind") == "goodLogin" and l_data.get("data", {}).get("authToken"):
-                        new_auth = l_data["data"]["authToken"]
-                        self.session.headers["Authorization"] = f"Bearer {new_auth}"
-            except Exception:
-                pass
+        # 1. Try exchanging teamToken if provided in session or URL
+        self._ensure_authenticated()
 
         # 2. Check /api/v1/users/me
         try:
@@ -674,9 +682,14 @@ class RCTFPlatform(BasePlatform):
         return True, norm
 
     def start_instance(self, challenge_id: Any) -> Tuple[bool, Dict[str, Any]]:
+        self._ensure_authenticated()
         url = self._instancer_url(challenge_id)
         try:
             resp = self.session.put(url, json={}, timeout=self._timeout(15))
+            if resp.status_code == 401 and getattr(self, "_raw_team_token", None):
+                self._team_token_exchanged = False
+                self._ensure_authenticated()
+                resp = self.session.put(url, json={}, timeout=self._timeout(15))
             if resp.status_code == 200:
                 return self._parse_instancer_200(resp)
             elif resp.status_code == 405:
@@ -686,6 +699,10 @@ class RCTFPlatform(BasePlatform):
                 # non-success status to avoid unintended side effects.
                 try:
                     resp2 = self.session.post(url, json={}, timeout=self._timeout(15))
+                    if resp2.status_code == 401 and getattr(self, "_raw_team_token", None):
+                        self._team_token_exchanged = False
+                        self._ensure_authenticated()
+                        resp2 = self.session.post(url, json={}, timeout=self._timeout(15))
                 except Exception as e:
                     return False, {"message": str(e)}
                 if resp2.status_code == 200:
@@ -707,9 +724,14 @@ class RCTFPlatform(BasePlatform):
             return False, {"message": str(e)}
 
     def stop_instance(self, challenge_id: Any) -> Tuple[bool, str]:
+        self._ensure_authenticated()
         url = self._instancer_url(challenge_id)
         try:
             resp = self.session.delete(url, timeout=self._timeout(15))
+            if resp.status_code == 401 and getattr(self, "_raw_team_token", None):
+                self._team_token_exchanged = False
+                self._ensure_authenticated()
+                resp = self.session.delete(url, timeout=self._timeout(15))
             if resp.status_code in (200, 204):
                 return True, "Đã dừng container."
             return False, f"Dừng container thất bại (HTTP {resp.status_code})"
@@ -717,9 +739,14 @@ class RCTFPlatform(BasePlatform):
             return False, str(e)
 
     def extend_instance(self, challenge_id: Any) -> Tuple[bool, str]:
+        self._ensure_authenticated()
         url = self._instancer_url(challenge_id)
         try:
             resp = self.session.patch(url, json={}, timeout=15)
+            if resp.status_code == 401 and getattr(self, "_raw_team_token", None):
+                self._team_token_exchanged = False
+                self._ensure_authenticated()
+                resp = self.session.patch(url, json={}, timeout=15)
             if resp.status_code == 200:
                 return True, "Đã gia hạn thời gian sống của container."
             return False, f"Gia hạn container thất bại (HTTP {resp.status_code})"
@@ -727,9 +754,14 @@ class RCTFPlatform(BasePlatform):
             return False, str(e)
 
     def get_instance_status(self, challenge_id: Any) -> Dict[str, Any]:
+        self._ensure_authenticated()
         url = self._instancer_url(challenge_id)
         try:
             resp = self.session.get(url, timeout=10)
+            if resp.status_code == 401 and getattr(self, "_raw_team_token", None):
+                self._team_token_exchanged = False
+                self._ensure_authenticated()
+                resp = self.session.get(url, timeout=10)
             if resp.status_code == 200:
                 payload = self._json_object(resp) or {}
                 data = payload.get("data") or {}

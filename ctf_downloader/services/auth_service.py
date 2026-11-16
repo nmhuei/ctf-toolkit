@@ -80,7 +80,7 @@ class AuthService:
         cfg = load_global_config()
         saved = AuthService.lookup_auth_entry(workspace, cfg.get('auth', {}))
         if saved is not None and (saved.get('cookie') or saved.get('token')):
-            return saved.get('cookie'), token_arg or saved.get('token')
+            return AuthService.resolve_cookie_arg(saved.get('cookie')), token_arg or saved.get('token')
 
         if allow_burp_fallback:
             try:

@@ -30,7 +30,7 @@ _NON_CHALLENGE_DOMAINS = {
     "cdn.discordapp.com", "media.discordapp.net"
 }
 _HTTP_CONN_PATTERN = re.compile(
-    r'(https?://[a-zA-Z0-9\.\-_]+(?::[0-9]{2,5})?(?:/[^\s<>"\']*)?)',
+    r'(https?://[a-zA-Z0-9\.\-_]+(?::[0-9]{2,5})?(?:/[^\s<>"\'\[\]\(\)]*)?)',
     re.IGNORECASE
 )
 _NC_CONN_PATTERN = re.compile(
@@ -255,7 +255,7 @@ class LinkExtractor:
         
         # 1. HTTP(S) challenge URLs (e.g., http://web.ctf.site:5000 or http://chall.ctf.org:8080/login)
         for match in _HTTP_CONN_PATTERN.finditer(text):
-            url = match.group(1)
+            url = re.sub(r'[\.,;:\)\]>]+$', '', match.group(1))
             parsed = urllib.parse.urlparse(url)
             proto = parsed.scheme
             host = (parsed.hostname or "").lower()

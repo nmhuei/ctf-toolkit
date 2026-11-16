@@ -243,6 +243,8 @@ class CylabAdapter(BasePlatform):
 
         try:
             resp = self.session.post(url, json=payload, headers=headers, timeout=15)
+            if resp.status_code not in (200, 201):
+                return False, f"Server returned HTTP {resp.status_code}: {resp.text[:100]}"
             data = resp.json()
             is_correct = bool(data.get("correct", False))
             self.last_verdict = "correct" if is_correct else "incorrect"

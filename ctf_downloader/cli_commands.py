@@ -1836,7 +1836,7 @@ def handle_sync(args):
                 url=platform.ctf_info.url,
                 cookie=cookie_val,
                 token=token_val,
-                output_dir=args.workspace,
+                output_dir=os.path.abspath(args.workspace),
                 incremental_update=True,
                 insecure=getattr(args, 'insecure', False),
             )
