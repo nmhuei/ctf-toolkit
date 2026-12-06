@@ -2068,6 +2068,16 @@ impl RepeatTracker {
         args_canonical: &str,
         result_hash: &str,
     ) -> RepeatVerdict {
+        self.record_with_args_hash(tool_name, args_canonical, None, result_hash)
+    }
+
+    pub fn record_with_args_hash(
+        &mut self,
+        tool_name: &str,
+        args_canonical: &str,
+        args_hash: Option<&str>,
+        result_hash: &str,
+    ) -> RepeatVerdict {
         if is_readonly_inspection_tool(tool_name, args_canonical)
             || is_benign_bookkeeping_tool(tool_name)
         {
@@ -2077,7 +2087,16 @@ impl RepeatTracker {
         if clean_hash.is_empty() {
             return RepeatVerdict::Continue;
         }
-        let key = Self::canonical_key(tool_name, args_canonical, clean_hash);
+        let tool_norm = canonicalize_tool_name(tool_name).to_ascii_lowercase();
+        let clean_args_hash = args_hash.map(str::trim).filter(|s| !s.is_empty());
+        if EDIT_TOOLS.contains(&tool_norm.as_str())
+            && args_canonical.trim().is_empty()
+            && clean_args_hash.is_none()
+        {
+            return RepeatVerdict::Continue;
+        }
+        let key_args = clean_args_hash.unwrap_or(args_canonical);
+        let key = Self::canonical_key(tool_name, key_args, clean_hash);
         if !self.counts.contains_key(&key)
             && self.counts.len() >= MAX_REPEAT_TRACKER_KEYS
             && let Some(evict_key) = self
@@ -2091,7 +2110,6 @@ impl RepeatTracker {
         let slot = self.counts.entry(key).or_insert(0);
         *slot = slot.saturating_add(1);
         let count = *slot;
-        let tool_norm = canonicalize_tool_name(tool_name).to_ascii_lowercase();
         if count >= self.pivot_threshold {
             let reason = format!(
                 "cross-turn identical (tool, args, result_hash) repeat reached {count} for `{tool_norm}`"
@@ -2116,6 +2134,14 @@ impl RepeatTracker {
     }
 
     pub fn record_observation(&mut self, obs: &ToolCallObservation) -> RepeatVerdict {
+        self.record_observation_with_args_hash(obs, None)
+    }
+
+    pub fn record_observation_with_args_hash(
+        &mut self,
+        obs: &ToolCallObservation,
+        args_hash: Option<&str>,
+    ) -> RepeatVerdict {
         let fallback_err = normalize_error_signature(
             obs.exit_code,
             obs.error_class.as_deref(),
@@ -2130,7 +2156,7 @@ impl RepeatTracker {
         let Some(hash) = result_hash else {
             return RepeatVerdict::Continue;
         };
-        self.record(&obs.tool_name, &obs.args_canonical, hash)
+        self.record_with_args_hash(&obs.tool_name, &obs.args_canonical, args_hash, hash)
     }
 
     pub fn count_for(&self, tool_name: &str, args_canonical: &str, result_hash: &str) -> usize {
@@ -2652,5 +2678,54 @@ mod unit_tests {
             }
         }
         assert!(tracker.is_empty());
+    }
+
+    #[test]
+    fn write_file_distinct_files_and_empty_args_do_not_false_positive_repeat_tracker() {
+        let mut tracker = RepeatTracker::default();
+        for idx in 0..8 {
+            let empty_obs = ToolCallObservation {
+                tool_name: String::from("write_file"),
+                args_canonical: String::new(),
+                exit_code: Some(0),
+                output_hash: Some(String::from("empty_json_obj_hash")),
+                ..ToolCallObservation::default()
+            };
+            assert_eq!(
+                tracker.record_observation_with_args_hash(&empty_obs, None),
+                RepeatVerdict::Continue
+            );
+
+            let distinct_obs = ToolCallObservation {
+                tool_name: String::from("write_file"),
+                args_canonical: format!("scratch/probe_{idx}.py"),
+                exit_code: Some(0),
+                output_hash: Some(String::from("empty_json_obj_hash")),
+                ..ToolCallObservation::default()
+            };
+            let fp = format!("hash_{idx:016x}");
+            assert_eq!(
+                tracker.record_observation_with_args_hash(&distinct_obs, Some(&fp)),
+                RepeatVerdict::Continue
+            );
+        }
+
+        let same_obs = ToolCallObservation {
+            tool_name: String::from("write_file"),
+            args_canonical: String::from("scratch/same.py"),
+            exit_code: Some(0),
+            output_hash: Some(String::from("empty_json_obj_hash")),
+            ..ToolCallObservation::default()
+        };
+        let mut hit_pivot = false;
+        for _ in 0..6 {
+            if matches!(
+                tracker.record_observation_with_args_hash(&same_obs, Some("same_content_hash")),
+                RepeatVerdict::ForcePivot { .. }
+            ) {
+                hit_pivot = true;
+            }
+        }
+        assert!(hit_pivot);
     }
 }

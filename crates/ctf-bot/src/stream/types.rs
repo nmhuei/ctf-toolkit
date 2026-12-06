@@ -435,6 +435,8 @@ pub struct ToolReceipt {
     pub output_hash: Option<String>,
     pub cmd_head: String,
     pub is_echo_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

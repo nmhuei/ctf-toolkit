@@ -9,7 +9,7 @@ use ctf_core::models::ChallengeId;
 use ctf_core::sanitize::{redact_flag_preview, scrub_sensitive_text};
 use ctf_solver::escalate::{
     EscalateTask, LocalWitnessContext, TaskManifest, canonical_blake3_hex,
-    check_boundary_compatibility,
+    check_boundary_compatibility, normalize_candidate_compat,
 };
 use ctf_solver::prompt::DisprovedHypothesis;
 use ctf_solver::verifier::{
@@ -726,6 +726,14 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             }
         }
         for disk_cand in &scanned_stage_artifacts.candidates {
+            if state
+                .stage_ledger
+                .plan
+                .as_ref()
+                .is_some_and(|p| !p.stages.iter().any(|n| n.stage_id == disk_cand.stage_id))
+            {
+                continue;
+            }
             let resolved_task = disk_cand
                 .manifest
                 .as_ref()
@@ -762,7 +770,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
 
         for (stage_id, task, candidate) in pending_stage_checks {
             let spec_hash = TaskManifest::from_escalate_task(&task).spec_blake3();
-            let cand_hash = canonical_blake3_hex(&candidate);
+            let normalized_cand = normalize_candidate_compat(task.kind, &candidate);
+            let cand_hash = canonical_blake3_hex(&normalized_cand);
             if !seen_candidate_keys.insert((stage_id.clone(), spec_hash.clone(), cand_hash.clone()))
             {
                 continue;
@@ -1082,7 +1091,10 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 output_len: None,
                 http_status: None,
             };
-            match state.repeat_tracker.record_observation(&obs) {
+            match state
+                .repeat_tracker
+                .record_observation_with_args_hash(&obs, receipt.args_hash.as_deref())
+            {
                 RepeatVerdict::Continue => {}
                 verdict @ RepeatVerdict::PivotNudge { .. } => {
                     if let RepeatVerdict::PivotNudge { ref message, .. } = verdict {

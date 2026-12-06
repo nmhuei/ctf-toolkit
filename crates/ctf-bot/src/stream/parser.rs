@@ -135,7 +135,7 @@ fn inline_http_status_regex() -> Option<&'static Regex> {
     .as_ref()
 }
 
-fn blake3_hex16(bytes: &[u8]) -> String {
+pub(super) fn blake3_hex16(bytes: &[u8]) -> String {
     let h = blake3::hash(bytes).to_hex();
     h.as_str().get(..16).unwrap_or("").to_owned()
 }

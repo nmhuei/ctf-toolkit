@@ -102,22 +102,23 @@ enum AssertOp {
 
 impl AssertOp {
     fn parse(raw: &str, field: &str) -> CtfResult<Self> {
-        match raw.trim() {
-            "eq" => Ok(Self::Eq),
-            "ne" => Ok(Self::Ne),
+        let lower = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "eq" | "==" | "equal" | "equals" => Ok(Self::Eq),
+            "ne" | "!=" | "neq" | "not_eq" | "not_equal" => Ok(Self::Ne),
             "contains" => Ok(Self::Contains),
             "not_contains" => Ok(Self::NotContains),
             "regex" => Ok(Self::Regex),
             "in" => Ok(Self::In),
-            "non_empty" => Ok(Self::NonEmpty),
-            "len_ge" => Ok(Self::LenGe),
+            "non_empty" | "nonempty" | "not_empty" => Ok(Self::NonEmpty),
+            "len_ge" | "len_gte" | "min_len" => Ok(Self::LenGe),
             "len_eq" => Ok(Self::LenEq),
-            "len_le" => Ok(Self::LenLe),
-            "gt" => Ok(Self::Gt),
-            "ge" => Ok(Self::Ge),
-            "lt" => Ok(Self::Lt),
-            "le" => Ok(Self::Le),
-            "has_key" => Ok(Self::HasKey),
+            "len_le" | "len_lte" | "max_len" => Ok(Self::LenLe),
+            "gt" | ">" => Ok(Self::Gt),
+            "ge" | "gte" | ">=" => Ok(Self::Ge),
+            "lt" | "<" => Ok(Self::Lt),
+            "le" | "lte" | "<=" => Ok(Self::Le),
+            "has_key" | "contains_key" => Ok(Self::HasKey),
             "eq_path" => Ok(Self::EqPath),
             "ne_path" => Ok(Self::NePath),
             "gt_path" => Ok(Self::GtPath),
@@ -367,6 +368,8 @@ fn parse_assertion(val: &Value, idx: usize) -> CtfResult<WitnessAssertion> {
         .ok_or_else(|| CtfError::validation(&field, "assertion must be a JSON object"))?;
     let path = obj
         .get("path")
+        .or_else(|| obj.get("field"))
+        .or_else(|| obj.get("key"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -374,6 +377,10 @@ fn parse_assertion(val: &Value, idx: usize) -> CtfResult<WitnessAssertion> {
         .to_owned();
     let op_str = obj
         .get("op")
+        .or_else(|| obj.get("kind"))
+        .or_else(|| obj.get("operator"))
+        .or_else(|| obj.get("cmp"))
+        .or_else(|| obj.get("type"))
         .and_then(Value::as_str)
         .ok_or_else(|| CtfError::validation(format!("{field}.op"), "missing assertion op"))?;
     let op = AssertOp::parse(op_str, &format!("{field}.op"))?;

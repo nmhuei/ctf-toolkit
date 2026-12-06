@@ -271,6 +271,72 @@ struct CandProbe {
     inverse: Option<Vec<u8>>,
 }
 
+fn parse_probe_bytes_compat(
+    obj: &serde_json::Map<String, Value>,
+    hex_keys: &[&str],
+    utf8_keys: &[&str],
+    field: &str,
+    missing_msg: &str,
+    max_bytes: usize,
+) -> CtfResult<Vec<u8>> {
+    for &key in hex_keys {
+        if let Some(raw) = obj.get(key).and_then(Value::as_str) {
+            return parse_hex_bytes(raw, field, max_bytes);
+        }
+    }
+    for &key in utf8_keys {
+        if let Some(raw) = obj.get(key).and_then(Value::as_str) {
+            let bytes = raw.as_bytes();
+            if bytes.len() > max_bytes {
+                return Err(CtfError::validation(
+                    field,
+                    format!("probe byte length exceeds {max_bytes}"),
+                ));
+            }
+            return Ok(bytes.to_vec());
+        }
+    }
+    Err(CtfError::validation(field, missing_msg))
+}
+
+pub(crate) fn validate_forward_parity_spec(spec_val: &Value) -> CtfResult<()> {
+    let spec = spec_val
+        .as_object()
+        .ok_or_else(|| CtfError::validation("spec", "forward_parity spec must be a JSON object"))?;
+    let probes_arr = spec
+        .get("probes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CtfError::validation("spec.probes", "missing probes array"))?;
+    if probes_arr.is_empty() || probes_arr.len() > MAX_FORWARD_PROBES {
+        return Err(CtfError::validation(
+            "spec.probes",
+            format!("probes length must be in 1..={MAX_FORWARD_PROBES}"),
+        ));
+    }
+    for (idx, item) in probes_arr.iter().enumerate() {
+        let obj = item.as_object().ok_or_else(|| {
+            CtfError::validation(format!("spec.probes[{idx}]"), "probe entry must be an object")
+        })?;
+        let _ = parse_probe_bytes_compat(
+            obj,
+            &["input_hex"],
+            &["input_utf8", "input_text", "input"],
+            &format!("spec.probes[{idx}].input_hex"),
+            "missing input_hex",
+            MAX_PROBE_BYTES,
+        )?;
+        let _ = parse_probe_bytes_compat(
+            obj,
+            &["oracle_output_hex", "expected_hex", "output_hex"],
+            &["oracle_output", "expected_output", "expected", "expected_utf8"],
+            &format!("spec.probes[{idx}].oracle_output_hex"),
+            "missing oracle_output_hex",
+            MAX_PROBE_BYTES,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn verify_forward_parity(
     task: &EscalateTask,
     candidate: &Value,
@@ -310,6 +376,7 @@ pub(super) fn verify_forward_parity(
         .unwrap_or(false);
     let require_inverse = spec
         .get("require_inverse_roundtrip")
+        .or_else(|| spec.get("require_roundtrip"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let expected_artifact_b3 = match spec.get("artifact_blake3").filter(|v| !v.is_null()) {
@@ -349,25 +416,20 @@ pub(super) fn verify_forward_parity(
         let obj = item.as_object().ok_or_else(|| {
             CtfError::validation(format!("spec.probes[{idx}]"), "probe entry must be an object")
         })?;
-        let in_hex = obj
-            .get("input_hex")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                CtfError::validation(format!("spec.probes[{idx}].input_hex"), "missing input_hex")
-            })?;
-        let out_hex = obj
-            .get("oracle_output_hex")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                CtfError::validation(
-                    format!("spec.probes[{idx}].oracle_output_hex"),
-                    "missing oracle_output_hex",
-                )
-            })?;
-        let input = parse_hex_bytes(in_hex, &format!("spec.probes[{idx}].input_hex"), MAX_PROBE_BYTES)?;
-        let oracle_output = parse_hex_bytes(
-            out_hex,
+        let input = parse_probe_bytes_compat(
+            obj,
+            &["input_hex"],
+            &["input_utf8", "input_text", "input"],
+            &format!("spec.probes[{idx}].input_hex"),
+            "missing input_hex",
+            MAX_PROBE_BYTES,
+        )?;
+        let oracle_output = parse_probe_bytes_compat(
+            obj,
+            &["oracle_output_hex", "expected_hex", "output_hex"],
+            &["oracle_output", "expected_output", "expected", "expected_utf8"],
             &format!("spec.probes[{idx}].oracle_output_hex"),
+            "missing oracle_output_hex",
             MAX_PROBE_BYTES,
         )?;
         total_bytes = total_bytes
@@ -479,33 +541,20 @@ pub(super) fn verify_forward_parity(
                 "candidate probe must be an object",
             )
         })?;
-        let in_hex = obj
-            .get("input_hex")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                CtfError::validation(
-                    format!("candidate.probes[{idx}].input_hex"),
-                    "missing input_hex",
-                )
-            })?;
-        let model_hex = obj
-            .get("model_output_hex")
-            .or_else(|| obj.get("output_hex"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                CtfError::validation(
-                    format!("candidate.probes[{idx}].model_output_hex"),
-                    "missing model_output_hex",
-                )
-            })?;
-        let input = parse_hex_bytes(
-            in_hex,
+        let input = parse_probe_bytes_compat(
+            obj,
+            &["input_hex"],
+            &["input_utf8", "input_text", "input"],
             &format!("candidate.probes[{idx}].input_hex"),
+            "missing input_hex",
             MAX_PROBE_BYTES,
         )?;
-        let model_output = parse_hex_bytes(
-            model_hex,
+        let model_output = parse_probe_bytes_compat(
+            obj,
+            &["model_output_hex", "output_hex"],
+            &["model_output", "output", "output_utf8"],
             &format!("candidate.probes[{idx}].model_output_hex"),
+            "missing model_output_hex",
             MAX_PROBE_BYTES,
         )?;
         let inverse = match obj.get("inverse_hex").filter(|v| !v.is_null()) {

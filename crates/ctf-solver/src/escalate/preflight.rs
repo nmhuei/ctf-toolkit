@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::artifacts::validate_forward_parity_spec;
 use super::local_witness::validate_local_witness_spec;
 use super::manifest::{ESCALATE_SCHEMA_VERSION, EscalationMode, StagePlan, TaskManifest};
 use super::{PolicyMode, VerifierKind};
@@ -111,6 +112,88 @@ pub struct PreflightReport {
     pub policy: PolicyMode,
     pub checked_files: usize,
     pub findings: Vec<PreflightFinding>,
+}
+
+const PLACEHOLDER_SUBSTRINGS: &[&str] = &[
+    "<conceptual_placeholder>",
+    "<placeholder>",
+    "<todo>",
+    "<tbd>",
+    "<fill_in>",
+    "<replace_me>",
+    "placeholder_here",
+    "todo_replace",
+];
+
+const PLACEHOLDER_EXACT_VALUES: &[&str] = &["placeholder", "todo", "tbd"];
+
+fn is_placeholder_sentinel(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if PLACEHOLDER_EXACT_VALUES.contains(&lower.as_str()) {
+        return true;
+    }
+    PLACEHOLDER_SUBSTRINGS.iter().any(|p| lower.contains(p))
+}
+
+fn scan_spec_for_placeholders(
+    val: &Value,
+    location: &str,
+    depth: usize,
+    findings: &mut Vec<PreflightFinding>,
+) {
+    if depth > MAX_FORMAL_DEPTH {
+        return;
+    }
+    match val {
+        Value::String(s) => {
+            if is_placeholder_sentinel(s) {
+                push_err(
+                    findings,
+                    location,
+                    "placeholder_spec_forbidden",
+                    format!(
+                        "spec field contains unresolved placeholder sentinel `{}`",
+                        s.trim()
+                    ),
+                );
+            }
+        }
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                scan_spec_for_placeholders(
+                    item,
+                    &format!("{location}[{idx}]"),
+                    depth.saturating_add(1),
+                    findings,
+                );
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                if is_placeholder_sentinel(k) {
+                    push_err(
+                        findings,
+                        format!("{location}.{k}"),
+                        "placeholder_spec_forbidden",
+                        format!(
+                            "spec key contains unresolved placeholder sentinel `{}`",
+                            k.trim()
+                        ),
+                    );
+                }
+                scan_spec_for_placeholders(
+                    v,
+                    &format!("{location}.{k}"),
+                    depth.saturating_add(1),
+                    findings,
+                );
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
 }
 
 fn build_report(
@@ -569,6 +652,7 @@ fn preflight_task_manifest_inner(
         );
     } else {
         scan_json_strings_opts(&manifest.spec, "spec", policy, allow_ep, &mut findings);
+        scan_spec_for_placeholders(&manifest.spec, "spec", 0, &mut findings);
     }
 
     if let Some(ref desc) = manifest.description {
@@ -774,6 +858,16 @@ pub fn preflight_stage_plan(plan: &StagePlan) -> PreflightReport {
                 &mut findings,
                 format!("{prefix}.task.spec"),
                 "local_witness_spec_invalid",
+                err.to_string(),
+            );
+        }
+        if stage.task.kind == VerifierKind::ForwardParity
+            && let Err(err) = validate_forward_parity_spec(&stage.task.spec)
+        {
+            push_err(
+                &mut findings,
+                format!("{prefix}.task.spec"),
+                "forward_parity_spec_invalid",
                 err.to_string(),
             );
         }

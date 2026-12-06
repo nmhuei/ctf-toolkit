@@ -892,6 +892,19 @@ impl StageLedger {
         let spec_blake3 = manifest.spec_blake3();
         let normalized_candidate = normalize_candidate_compat(task.kind, candidate);
 
+        if self.plan.is_some()
+            && self.stage_by_id(effective_stage_id).is_none()
+            && effective_stage_id.starts_with("test_")
+        {
+            return Ok(StageVerifyOutcome::Rejected {
+                reason: format!(
+                    "unplanned_test_stage: stage `{effective_stage_id}` is not in the active plan"
+                ),
+                checked_constraints: 0,
+                spec_blake3,
+            });
+        }
+
         let missing_deps = self.missing_dependencies(effective_stage_id);
         if !missing_deps.is_empty() {
             return Ok(StageVerifyOutcome::Rejected {
@@ -2371,6 +2384,7 @@ mod tests {
             output_hash: Some(String::from("abc")),
             cmd_head: String::from("echo ok"),
             is_echo_only: true,
+            args_hash: None,
         }];
         let rejected_echo = ledger.verify_and_persist_candidate_with_receipts(
             &ctx,
@@ -2392,6 +2406,7 @@ mod tests {
             output_hash: Some(String::from("def")),
             cmd_head: String::from("python3 solve.py"),
             is_echo_only: false,
+            args_hash: None,
         }];
         fs::write(scratch.join("model.out"), b"tampered\n")?;
         let rejected_b3 = ledger.verify_and_persist_candidate_with_receipts(
@@ -3067,6 +3082,26 @@ mod tests {
                 .and_then(Value::as_str),
             Some("scratch/stage_s_probe.py")
         );
+
+        let dummy_task = EscalateTask {
+            id: String::from("test_fsm"),
+            kind: VerifierKind::ModularLinear,
+            policy: PolicyMode::StrictMathOnly,
+            spec: json!({ "modulus": 17, "matrix": [[1]], "rhs": [5] }),
+            description: Some(String::from("dummy probe")),
+        };
+        let rejected_dummy = probe_ledger.verify_and_persist_candidate(
+            probe_dir.path(),
+            Some(0),
+            "test_fsm",
+            &dummy_task,
+            &json!({ "x": [5] }),
+        )?;
+        assert!(matches!(
+            rejected_dummy,
+            StageVerifyOutcome::Rejected { ref reason, .. } if reason.contains("unplanned_test_stage")
+        ));
+        assert!(probe_ledger.witness_for_stage("test_fsm").is_none());
         Ok(())
     }
 }

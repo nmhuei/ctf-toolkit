@@ -3078,3 +3078,95 @@ fn compose_contracts_reduction_pin_and_fail_closed_stage_preflight() -> CtfResul
     assert!(py.contains("def get_export("));
     Ok(())
 }
+
+#[test]
+fn wave22_assertion_aliases_forward_parity_utf8_and_placeholder_preflight() -> CtfResult<()> {
+    let alias_spec = json!({
+        "runner": "python3",
+        "harness_relpath": "stages/bus/harness.py",
+        "assertions": [
+            { "field": "baseline.ok", "kind": "==", "expected": false },
+            { "field": "candidate.ok", "kind": "==", "expected": true },
+            { "path": "candidate.ecu_count", "kind": "gte", "expected": 2 },
+            { "key": "candidate.err_count", "operator": "lte", "value": 0 }
+        ]
+    });
+    assert!(validate_local_witness_spec(&alias_spec).is_ok());
+
+    let fp_utf8_task = make_task(
+        VerifierKind::ForwardParity,
+        json!({
+            "min_probes": 2,
+            "require_roundtrip": false,
+            "probes": [
+                { "input": "home", "expected": "200:home" },
+                { "input": "about", "expected": "200:about" }
+            ]
+        }),
+    );
+    let fp_verdict = verify_math_task(
+        &fp_utf8_task,
+        &json!({
+            "probes": [
+                { "input": "home", "output": "200:home" },
+                { "input": "about", "output": "200:about" }
+            ]
+        }),
+    )?;
+    assert!(fp_verdict.verified);
+
+    let bad_fp_plan = StagePlan::from_value_compat(&json!({
+        "plan_id": "bad-fp",
+        "stages": [
+            {
+                "stage_id": "s1",
+                "task": {
+                    "id": "s1",
+                    "kind": "forward_parity",
+                    "spec": {
+                        "probes": [
+                            { "input": "/?p=home", "expected_status": 200 }
+                        ]
+                    }
+                }
+            }
+        ]
+    }))?;
+    let pf_fp = preflight_stage_plan(&bad_fp_plan);
+    assert!(!pf_fp.ok);
+    assert!(
+        pf_fp
+            .findings
+            .iter()
+            .any(|f| f.rule == "forward_parity_spec_invalid")
+    );
+
+    let placeholder_plan = StagePlan::from_value_compat(&json!({
+        "plan_id": "placeholder-plan",
+        "stages": [
+            {
+                "stage_id": "stage_1_protocol_trace",
+                "task": {
+                    "id": "stage_1_protocol_trace",
+                    "kind": "finite_state_trace",
+                    "spec": {
+                        "initial_state": "<conceptual_placeholder>",
+                        "accepting_states": ["verified"],
+                        "transitions": {
+                            "init": { "<conceptual_placeholder>": "verified" }
+                        }
+                    }
+                }
+            }
+        ]
+    }))?;
+    let pf_ph = preflight_stage_plan(&placeholder_plan);
+    assert!(!pf_ph.ok);
+    assert!(
+        pf_ph
+            .findings
+            .iter()
+            .any(|f| f.rule == "placeholder_spec_forbidden")
+    );
+    Ok(())
+}

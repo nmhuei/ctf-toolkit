@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::stages::CapturedEscalateCall;
 
 use super::parser::{
-    collapse_single_line, extract_command_line, extract_diagnostic_error_signature,
+    blake3_hex16, collapse_single_line, extract_command_line, extract_diagnostic_error_signature,
     extract_paths_from_tool_params, extract_tool_observation, is_echo_only_command,
     is_thinking_signature_error, parse_retry_after_secs, parse_stderr_line, parse_stdout_line,
     resolve_tool_exit_code, summarize_run_command,
@@ -1204,13 +1204,26 @@ impl AgyTurnTracker {
                             while self.tool_receipts.len() >= MAX_TRACKED_TOOL_RECEIPTS {
                                 let _ = self.tool_receipts.remove(0);
                             }
+                            let args_trimmed = obs.args_canonical.trim();
+                            let args_hash = (!args_trimmed.is_empty())
+                                .then(|| blake3_hex16(args_trimmed.as_bytes()));
+                            let effective_head = if !cmd_str.is_empty() {
+                                cmd_str
+                            } else if let Some(ref target) = obs.target_path {
+                                collapse_single_line(target, 120)
+                            } else if !args_trimmed.is_empty() {
+                                collapse_single_line(args_trimmed, 120)
+                            } else {
+                                String::new()
+                            };
                             self.tool_receipts.push(ToolReceipt {
                                 id: receipt_id,
                                 tool_name: obs.tool_name,
                                 exit_code: obs.exit_code,
                                 output_hash: obs.output_hash,
-                                cmd_head: cmd_str,
+                                cmd_head: effective_head,
                                 is_echo_only: is_echo,
+                                args_hash,
                             });
                         }
                     }
