@@ -1560,7 +1560,52 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 .flag_regex
                 .as_deref()
                 .and_then(|pat| compile_flag_search_regex(pat).ok());
-            match hook.prepare_instance(&working_item, &cancel).await {
+            let max_mana_retries: u32 = if self.config.budgets.until_solved { 30 } else { 3 };
+            let mut prepare_attempt: u32 = 0;
+            let prepare_res = loop {
+                prepare_attempt = prepare_attempt.saturating_add(1);
+                let res = hook.prepare_instance(&working_item, &cancel).await;
+                match res {
+                    Err(ref err) if !cancel.is_cancelled() && prepare_attempt <= max_mana_retries => {
+                        let err_s = err.to_string();
+                        let low = err_s.to_ascii_lowercase();
+                        let is_capacity = matches!(err, CtfError::RateLimited { .. })
+                            || low.contains("mana")
+                            || low.contains("capacity reached")
+                            || low.contains("too many instances");
+                        if !is_capacity {
+                            break res;
+                        }
+                        let wait_secs = match err {
+                            CtfError::RateLimited {
+                                retry_after_secs: Some(s),
+                                ..
+                            } => (*s).clamp(5, 60),
+                            _ => 20,
+                        };
+                        append_scrubbed_live_log(
+                            &live_log_path,
+                            &format!(
+                                "remote_instance_waiting_mana challenge={} attempt={}/{} retry_in={}s err={}",
+                                working_item.challenge.id,
+                                prepare_attempt,
+                                max_mana_retries,
+                                wait_secs,
+                                scrub_sensitive_text(&err_s, compiled_flag_regex.as_ref(), None)
+                            ),
+                            compiled_flag_regex.as_ref(),
+                            None,
+                        );
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => break Err(CtfError::cancelled("remote instance mana wait cancelled")),
+                            _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
+                        }
+                    }
+                    other => break other,
+                }
+            };
+            match prepare_res {
                 Ok(Some(inst)) => {
                     prepared_instance = true;
                     let conn_trimmed = inst.connection_info.trim();
