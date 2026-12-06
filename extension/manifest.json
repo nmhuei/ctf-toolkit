@@ -1,13 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "CTF Operations Bridge",
+  "name": "CTF Bridge",
   "version": "4.0.0",
-  "description": "Forward authenticated browser fetch requests to the local Rust v4 CTF CLI bridge daemon",
   "permissions": [
-    "cookies",
-    "storage",
     "alarms",
-    "activeTab",
     "tabs",
     "scripting"
   ],
@@ -16,12 +12,11 @@
     "https://*/*"
   ],
   "background": {
-    "service_worker": "background/service_worker.js",
+    "service_worker": "sw.js",
     "type": "module"
   },
   "action": {
-    "default_popup": "popup/popup.html",
-    "default_title": "CTF Operations Bridge (v4)",
+    "default_title": "CTF Bridge (click to reload)",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
