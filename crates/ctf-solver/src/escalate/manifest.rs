@@ -539,6 +539,7 @@ fn normalize_spec_for_kind(kind: VerifierKind, raw_spec: &Value) -> CtfResult<Va
             if !out.contains_key("accepting")
                 && let Some(a) = out
                     .get("accepting_states")
+                    .or_else(|| out.get("accepted_states"))
                     .or_else(|| out.get("accept_states"))
                     .or_else(|| out.get("final_states"))
                     .or_else(|| out.get("finals"))
@@ -546,25 +547,53 @@ fn normalize_spec_for_kind(kind: VerifierKind, raw_spec: &Value) -> CtfResult<Va
             {
                 out.insert(String::from("accepting"), a);
             }
+            if !out.contains_key("transitions")
+                && let Some(edges) = out.get("edges").cloned()
+            {
+                out.insert(String::from("transitions"), edges);
+            }
             if let Some(Value::Array(trs)) = out.get_mut("transitions") {
                 for tr in trs.iter_mut() {
                     if let Some(tobj) = tr.as_object_mut() {
                         if !tobj.contains_key("from")
-                            && let Some(v) = tobj.get("src").cloned()
+                            && let Some(v) = tobj
+                                .get("src")
+                                .or_else(|| tobj.get("source"))
+                                .cloned()
                         {
                             tobj.insert(String::from("from"), v);
                         }
                         if !tobj.contains_key("to")
-                            && let Some(v) = tobj.get("dst").cloned()
+                            && let Some(v) = tobj
+                                .get("dst")
+                                .or_else(|| tobj.get("target"))
+                                .cloned()
                         {
                             tobj.insert(String::from("to"), v);
                         }
                         if !tobj.contains_key("symbol")
-                            && let Some(v) = tobj.get("input").cloned()
+                            && let Some(v) = tobj
+                                .get("input")
+                                .or_else(|| tobj.get("label"))
+                                .cloned()
                         {
                             tobj.insert(String::from("symbol"), v);
                         }
                     }
+                }
+            }
+        }
+        VerifierKind::ByteConstraint => {
+            for (alias, canonical) in [
+                ("min_length", "min_len"),
+                ("max_length", "max_len"),
+                ("exact_length", "exact_len"),
+                ("alignment", "align"),
+            ] {
+                if !out.contains_key(canonical)
+                    && let Some(v) = out.get(alias).cloned()
+                {
+                    out.insert(String::from(canonical), v);
                 }
             }
         }
