@@ -391,6 +391,81 @@ export class BridgeClient {
     }
   }
 
+  async fetchViaMatchingTab(urlStr, method, safeHeaders, bodyArray) {
+    if (!chrome.tabs || !chrome.scripting) return null;
+    let origin;
+    try {
+      origin = new URL(urlStr).origin;
+    } catch {
+      return null;
+    }
+    let tabs;
+    try {
+      tabs = await chrome.tabs.query({ url: `${origin}/*` });
+    } catch {
+      return null;
+    }
+    if (!tabs || tabs.length === 0) return null;
+    const tab = tabs.find((t) => t.active && t.status === 'complete')
+      || tabs.find((t) => t.status === 'complete')
+      || tabs[0];
+    if (!tab || typeof tab.id !== 'number') return null;
+
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        args: [urlStr, method, safeHeaders, bodyArray || null],
+        func: async (u, m, hdrPairs, bodyBytes) => {
+          const hdrs = new Headers();
+          for (const [k, v] of hdrPairs) {
+            try {
+              hdrs.append(k, v);
+            } catch {}
+          }
+          const opts = {
+            method: m,
+            headers: hdrs,
+            credentials: 'include',
+            redirect: 'follow',
+          };
+          if (bodyBytes && m !== 'GET' && m !== 'HEAD') {
+            opts.body = new Uint8Array(bodyBytes);
+          }
+          const resp = await fetch(u, opts);
+          const respHeaders = [];
+          resp.headers.forEach((val, key) => {
+            respHeaders.push([key, val]);
+          });
+          const bytes = new Uint8Array(await resp.arrayBuffer());
+          let bin = '';
+          const step = 8192;
+          for (let i = 0; i < bytes.byteLength; i += step) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+          }
+          return {
+            status: resp.status,
+            headers: respHeaders,
+            bodyBase64: btoa(bin),
+          };
+        },
+      });
+      const res = results && results[0] ? results[0].result : null;
+      if (!res || typeof res.status !== 'number') return null;
+      const rawBin = atob(res.bodyBase64 || '');
+      const bytes = new Uint8Array(rawBin.length);
+      for (let i = 0; i < rawBin.length; i++) {
+        bytes[i] = rawBin.charCodeAt(i);
+      }
+      return {
+        status: res.status,
+        headers: res.headers || [],
+        bytes,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async executeStreamOpen(streamId, payloadBytes) {
     let req;
     try {
@@ -429,12 +504,14 @@ export class BridgeClient {
     this.activeStreams.set(streamId, ctx);
 
     const headers = new Headers();
+    const safeHeaders = [];
     if (Array.isArray(req.headers)) {
       for (const pair of req.headers) {
         if (!Array.isArray(pair) || pair.length < 2) continue;
         const k = String(pair[0] || '').trim();
         const v = String(pair[1] || '');
         if (!isForbiddenHeader(k)) {
+          safeHeaders.push([k, v]);
           try {
             headers.append(k, v);
           } catch {}
@@ -455,6 +532,54 @@ export class BridgeClient {
     }
 
     try {
+      const tabResult = await this.fetchViaMatchingTab(
+        req.url,
+        method,
+        safeHeaders,
+        req.body || null
+      );
+      if (ctx.aborted) return;
+
+      if (tabResult) {
+        this.sendFrame({
+          kind: FrameKind.StreamHeaders,
+          streamId,
+          seq: 0,
+          priority: FramePriority.Interactive,
+          payload: jsonEncode({
+            status: tabResult.status,
+            headers: tabResult.headers,
+          }),
+        });
+        let seq = 0;
+        const bytes = tabResult.bytes;
+        for (let off = 0; off < bytes.byteLength && !ctx.aborted; off += STREAM_CHUNK_BYTES) {
+          const slice = bytes.subarray(off, Math.min(off + STREAM_CHUNK_BYTES, bytes.byteLength));
+          await this.waitForWindow(ctx, slice.byteLength);
+          if (ctx.aborted) break;
+          ctx.window -= slice.byteLength;
+          this.sendFrame({
+            kind: FrameKind.StreamData,
+            streamId,
+            seq,
+            priority: FramePriority.Interactive,
+            payload: slice,
+          });
+          seq += 1;
+        }
+        if (!ctx.aborted) {
+          this.sendFrame({
+            kind: FrameKind.StreamEnd,
+            flags: FLAG_FIN,
+            streamId,
+            seq,
+            priority: FramePriority.Interactive,
+            payload: new Uint8Array(0),
+          });
+        }
+        return;
+      }
+
       const response = await fetch(req.url, fetchOpts);
       if (ctx.aborted) return;
 
