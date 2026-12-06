@@ -608,6 +608,27 @@ pub(super) struct Phase2ScoutEnv {
     pub(super) wall_deadline: tokio::time::Instant,
 }
 
+pub(super) fn phase2_scout_effective_timeout_secs(
+    base_timeout_secs: u64,
+    model: &str,
+    wall_deadline: tokio::time::Instant,
+) -> u64 {
+    let rem = wall_deadline
+        .saturating_duration_since(tokio::time::Instant::now())
+        .as_secs()
+        .max(15);
+    let low = model.to_ascii_lowercase();
+    let is_heavy_reasoning = low.contains("xhigh")
+        || low.contains("thinking")
+        || (low.contains("opus") && !low.contains("-low") && !low.contains("fast"));
+    let desired = if is_heavy_reasoning && base_timeout_secs >= 90 {
+        base_timeout_secs.max(150)
+    } else {
+        base_timeout_secs
+    };
+    desired.min(rem)
+}
+
 async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
     backend: Arc<B>,
     rate_pacer: Arc<SlidingWindowRatePacer>,
@@ -644,6 +665,8 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
     let primary_task =
         enrich_phase2_scout_task(&primary_base, &item, &scout_paths, slot_index, !use_warm);
 
+    let primary_timeout_secs =
+        phase2_scout_effective_timeout_secs(params.timeout_secs, &params.scout_model, wall_deadline);
     let primary_req = ScoutTurnRequest {
         challenge_id: item.challenge.id.clone(),
         epoch: params.epoch,
@@ -654,7 +677,7 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
         worker_paths: scout_paths.clone(),
         challenge_dir: item.challenge_dir.clone(),
         scout_task_md: primary_task,
-        timeout_secs: params.timeout_secs,
+        timeout_secs: primary_timeout_secs,
         deny_shell,
         mcp_token: item.mcp_token.clone(),
         mcp_secret: item.mcp_secret.clone(),
@@ -758,6 +781,8 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
 
     let fresh_task_md =
         enrich_phase2_scout_task(&params.scout_task_md, &item, &scout_paths, slot_index, true);
+    let retry_timeout_secs =
+        phase2_scout_effective_timeout_secs(params.timeout_secs, &retry_model, wall_deadline);
     let fresh_req = ScoutTurnRequest {
         challenge_id: item.challenge.id,
         epoch: params.epoch,
@@ -768,7 +793,7 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
         worker_paths: scout_paths,
         challenge_dir: item.challenge_dir,
         scout_task_md: fresh_task_md,
-        timeout_secs: params.timeout_secs,
+        timeout_secs: retry_timeout_secs,
         deny_shell,
         mcp_token: item.mcp_token,
         mcp_secret: item.mcp_secret,

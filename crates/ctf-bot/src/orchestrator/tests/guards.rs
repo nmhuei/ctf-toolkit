@@ -3205,3 +3205,101 @@ fn wall_deadline_tracker_extends_for_verified_stage_progress_and_caps_at_2x() {
     );
     assert_eq!(tracker.effective_cap_secs(), 1_200);
 }
+
+#[tokio::test]
+async fn wave25_stale_container_endpoint_reprovisions_and_evicts_old_literal_url() -> CtfResult<()> {
+    let dir = tempdir()?;
+    let chall = dir.path().join("chall_stale_inst");
+    write_xor_challenge_fixture(&chall, "TESTCTF{stale_endpoint_evicted}")?;
+
+    let prepared = Arc::new(AtomicU32::new(0));
+    let released = Arc::new(AtomicU32::new(0));
+    let hook = Arc::new(MockRemoteInstanceHook {
+        prepared: Arc::clone(&prepared),
+        released: Arc::clone(&released),
+        connection_info: String::from("http://10.42.0.7:8080"),
+        endpoint_url: Some(String::from("http://10.42.0.7:8080")),
+    });
+    let seen_env = Arc::new(StdMutex::new(std::collections::BTreeMap::new()));
+    let seen_task_md = Arc::new(StdMutex::new(String::new()));
+    let mock = Arc::new(InstanceTargetVerifyMock {
+        seen_env: Arc::clone(&seen_env),
+        seen_task_md: Arc::clone(&seen_task_md),
+    });
+
+    let mut cfg = single_slot_config();
+    cfg.topology_override.scout_count = Some(0);
+    let orch = AgyBotOrchestrator::new(
+        BotWorkspaceLayout::new(dir.path()),
+        cfg,
+        TaskPlanner::new(ProfileRegistry::load_embedded()?),
+        mock,
+        default_verifier_gate(Some(String::from(r"TESTCTF\{[^}]+\}"))),
+    )
+    .with_instance_hook(hook);
+
+    let mut item = make_work_item(&chall, "inst-stale-1", "web");
+    item.challenge.connection_info = Some(String::from("http://10.99.99.1:9999"));
+    item.literal_urls = vec![String::from("http://10.99.99.1:9999")];
+    item.challenge.container = Some(ctf_core::models::ContainerInfo {
+        status: ctf_core::models::ContainerStatus::Running,
+        endpoint: Some(String::from("http://10.99.99.1:9999")),
+        ..ctf_core::models::ContainerInfo::default()
+    });
+
+    let snap = orch.run_all(vec![item], CancellationToken::new()).await?;
+    assert_eq!(snap.solved_count, 1);
+    assert_eq!(prepared.load(Ordering::SeqCst), 1);
+    assert_eq!(released.load(Ordering::SeqCst), 1);
+    let task_md = lock_unpoisoned(&seen_task_md).clone();
+    assert!(task_md.contains("http://10.42.0.7:8080"));
+    assert!(!task_md.contains("http://10.99.99.1:9999"));
+    Ok(())
+}
+
+#[test]
+fn wave25_phase2_scout_timeout_scales_for_heavy_reasoning_models() {
+    let long_deadline = tokio::time::Instant::now() + Duration::from_secs(600);
+    let xhigh_t = super::super::scout::phase2_scout_effective_timeout_secs(
+        90,
+        "gemini-4-neon-xhigh",
+        long_deadline,
+    );
+    assert_eq!(xhigh_t, 150);
+
+    let thinking_t = super::super::scout::phase2_scout_effective_timeout_secs(
+        90,
+        "claude-opus-4-6-thinking",
+        long_deadline,
+    );
+    assert_eq!(thinking_t, 150);
+
+    let std_t = super::super::scout::phase2_scout_effective_timeout_secs(
+        90,
+        "gemini-4-hydrogen-high",
+        long_deadline,
+    );
+    assert_eq!(std_t, 90);
+
+    let low_opus_t = super::super::scout::phase2_scout_effective_timeout_secs(
+        90,
+        "claude-opus-5-5-low",
+        long_deadline,
+    );
+    assert_eq!(low_opus_t, 90);
+
+    let tight_t = super::super::scout::phase2_scout_effective_timeout_secs(
+        22,
+        "gemini-4-neon-xhigh",
+        long_deadline,
+    );
+    assert_eq!(tight_t, 22);
+
+    let short_deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let bounded_t = super::super::scout::phase2_scout_effective_timeout_secs(
+        90,
+        "gemini-4-neon-xhigh",
+        short_deadline,
+    );
+    assert!((15..=40).contains(&bounded_t));
+}

@@ -1708,6 +1708,22 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     ctx.compiled_flag_regex.as_ref(),
                     None,
                 );
+                {
+                    let mut guard = lock_unpoisoned(&ctx.bus);
+                    let _ = guard.append(
+                        item.challenge.id.clone(),
+                        0,
+                        "orchestrator",
+                        BusMessageKind::OrchestratorNote,
+                        json!({
+                            "slot_index": ctx.slot_index,
+                            "action": "instance_rotated",
+                            "endpoint": ep_display,
+                            "dead_hosts": checkpoint.dead_hosts,
+                            "invalidated_stages": stage_inv.invalidated_stages
+                        }),
+                    );
+                }
             }
         }
         let mut rotated_stream_on_resume = false;
@@ -2377,6 +2393,25 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     ctx.compiled_flag_regex.as_ref(),
                     None,
                 );
+                let appended_rot = {
+                    let mut guard = lock_unpoisoned(&ctx.bus);
+                    guard.append(
+                        item.challenge.id.clone(),
+                        state.fsm.current_epoch(),
+                        "orchestrator",
+                        BusMessageKind::OrchestratorNote,
+                        json!({
+                            "slot_index": ctx.slot_index,
+                            "action": "instance_rotated",
+                            "old_endpoint": old_host,
+                            "endpoint": new_display,
+                            "dead_hosts": state.dead_hosts
+                        }),
+                    )
+                };
+                if let Ok(env) = appended_rot {
+                    state.self_emitted_seqs.insert(env.seq);
+                }
             } else if state.instance_endpoint_id.is_none() && current_endpoint_id.is_some() {
                 state.instance_endpoint_id = current_endpoint_id;
             }

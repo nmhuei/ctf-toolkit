@@ -27,7 +27,9 @@ use ctf_core::binary_cache::{
     BinaryAnalysisCacheEntry, BinarySymbolEntry, normalize_blake3_hex,
 };
 use ctf_core::error::{CtfError, CtfResult};
-use ctf_core::models::{BinaryFormat, BinaryTriage, ChallengeId, ContainerStatus, RelroLevel};
+use ctf_core::models::{
+    BinaryFormat, BinaryTriage, Challenge, ChallengeId, ContainerInfo, ContainerStatus, RelroLevel,
+};
 use ctf_core::sanitize::scrub_sensitive_text;
 use ctf_solver::prompt::QuotaCircuitBreaker;
 use ctf_solver::scheduler::{ChallengeKey, PriorityScheduler};
@@ -284,6 +286,43 @@ impl Drop for RenewCancelGuard {
             tok.cancel();
         }
     }
+}
+
+fn challenge_has_dynamic_instance_hint(challenge: &Challenge) -> bool {
+    if challenge.container.is_some() {
+        return true;
+    }
+    let Some(raw) = challenge.raw_json.as_deref() else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    if let Some(chall_type) = val.get("type").and_then(Value::as_str) {
+        let low = chall_type.trim().to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            "dynamic_iac" | "dynamic_docker" | "whale" | "container" | "docker"
+        ) {
+            return true;
+        }
+    }
+    if let Some(td) = val
+        .get("type_data")
+        .and_then(|v| serde_json::to_string(v).ok())
+    {
+        let low = td.to_ascii_lowercase();
+        if low.contains("ctfd-chall-manager")
+            || low.contains("ctfd_chall_manager")
+            || low.contains("chall_manager")
+            || low.contains("chall-manager")
+            || low.contains("ctfd-whale")
+            || low.contains("whale")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn extract_http_urls_from_connection_info(raw: &str) -> Vec<String> {
@@ -1544,15 +1583,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         let mut renew_handle: Option<tokio::task::JoinHandle<()>> = None;
 
         let needs_instance = !cancel.is_cancelled()
-            && working_item.challenge.container.is_some()
-            && working_item.literal_urls.is_empty()
-            && working_item
-                .challenge
-                .connection_info
-                .as_deref()
-                .map(str::trim)
-                .unwrap_or("")
-                .is_empty();
+            && challenge_has_dynamic_instance_hint(&working_item.challenge);
 
         if needs_instance && let Some(ref hook) = self.instance_hook {
             let live_log_path = self.layout.live_log_path(&working_item.challenge.id);
@@ -1621,32 +1652,67 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     if !effective_conn.is_empty() {
                         working_item.challenge.connection_info = Some(effective_conn.clone());
                     }
+                    let mut prev_stale_urls: Vec<String> = Vec::new();
+                    if let Some(prev_ep) = working_item
+                        .challenge
+                        .container
+                        .as_ref()
+                        .and_then(|c| c.endpoint.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        prev_stale_urls.push(prev_ep.to_owned());
+                        for extracted in extract_http_urls_from_connection_info(prev_ep) {
+                            if !prev_stale_urls
+                                .iter()
+                                .any(|u| u.eq_ignore_ascii_case(&extracted))
+                            {
+                                prev_stale_urls.push(extracted);
+                            }
+                        }
+                    }
+                    if !prev_stale_urls.is_empty() {
+                        working_item.literal_urls.retain(|existing| {
+                            let t = existing.trim();
+                            !prev_stale_urls
+                                .iter()
+                                .any(|stale| stale.eq_ignore_ascii_case(t))
+                        });
+                    }
+                    let mut live_urls: Vec<String> = Vec::new();
                     if let Some(ref url) = inst.endpoint_url {
                         let trimmed_url = url.trim();
-                        if !trimmed_url.is_empty()
-                            && !working_item
-                                .literal_urls
-                                .iter()
-                                .any(|u| u.trim() == trimmed_url)
-                        {
-                            working_item.literal_urls.push(trimmed_url.to_owned());
+                        if !trimmed_url.is_empty() {
+                            live_urls.push(trimmed_url.to_owned());
                         }
                     } else {
                         for extracted_url in extract_http_urls_from_connection_info(&effective_conn) {
-                            if !working_item
-                                .literal_urls
+                            if !live_urls
                                 .iter()
-                                .any(|u| u.trim() == extracted_url)
+                                .any(|u| u.eq_ignore_ascii_case(&extracted_url))
                             {
-                                working_item.literal_urls.push(extracted_url);
+                                live_urls.push(extracted_url);
                             }
                         }
+                    }
+                    for live_url in live_urls.into_iter().rev() {
+                        working_item
+                            .literal_urls
+                            .retain(|u| !u.trim().eq_ignore_ascii_case(&live_url));
+                        working_item.literal_urls.insert(0, live_url);
                     }
                     if let Some(ref mut container) = working_item.challenge.container {
                         container.status = ContainerStatus::Running;
                         if !effective_conn.is_empty() {
                             container.endpoint = Some(effective_conn.clone());
                         }
+                    } else {
+                        working_item.challenge.container = Some(ContainerInfo {
+                            status: ContainerStatus::Running,
+                            endpoint: (!effective_conn.is_empty())
+                                .then_some(effective_conn.clone()),
+                            ..ContainerInfo::default()
+                        });
                     }
                     let target_env = extract_target_env(&working_item);
                     if let Some(host) = target_env.get("HOST").cloned() {

@@ -2654,7 +2654,7 @@ impl BotRunnerBackend for AgyBotRunner {
                 let oc_mcp_guard =
                     write_opencode_mcp_config_guarded(&req.worker_paths.dir, &mcp_ctx)?;
                 load_persisted_opencode_health(&self.workspace_root);
-                let scout_timeout = req.timeout_secs.clamp(10, 90);
+                let scout_timeout = req.timeout_secs.clamp(10, 180);
                 let oc_cfg = OpenCodeTurnConfig {
                     opencode_binary: resolve_opencode_binary(&self.opencode_binary),
                     agent: String::from(DEFAULT_OPENCODE_AGENT),

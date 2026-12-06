@@ -3061,12 +3061,16 @@ pub(super) fn write_analyst_handoff_report_with_binary_cache(
     let events = BotMessageBus::open(worker_paths.bus_jsonl.clone())
         .and_then(|bus| bus.load_all())
         .unwrap_or_default();
+    let rotation_seq = BotMessageBus::latest_instance_rotation_seq(&events);
     let mut verdicts: Vec<String> = Vec::new();
     let mut proposals: Vec<String> = Vec::new();
     let mut witnesses: Vec<String> = Vec::new();
     let mut fact_entries: Vec<HandoffFactEntry> = Vec::new();
 
     for ev in &events {
+        if ev.seq <= rotation_seq {
+            continue;
+        }
         match ev.kind {
             BusMessageKind::ScoutVerdict => {
                 let feasible = ev

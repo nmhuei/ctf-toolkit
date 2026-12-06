@@ -697,23 +697,22 @@ impl RemoteInstanceHook for CliRemoteInstanceHook {
         challenge_id: &'a ChallengeId,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            if self.platform.stop_instance(challenge_id).await.is_ok() {
-                let ws_for_db = self.workspace_dir.clone();
-                let cid_for_db = challenge_id.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(db) = WorkspaceDb::open(&ws_for_db) {
-                        let stopped = ContainerInfo {
-                            status: ContainerStatus::Stopped,
-                            endpoint: None,
-                            expires_at_unix: None,
-                            remaining_secs: Some(0),
-                            renew_count: 0,
-                        };
-                        let _ = db.set_container_info(&cid_for_db, Some(&stopped));
-                    }
-                })
-                .await;
-            }
+            let _ = self.platform.stop_instance(challenge_id).await;
+            let ws_for_db = self.workspace_dir.clone();
+            let cid_for_db = challenge_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = WorkspaceDb::open(&ws_for_db) {
+                    let stopped = ContainerInfo {
+                        status: ContainerStatus::Stopped,
+                        endpoint: None,
+                        expires_at_unix: None,
+                        remaining_secs: Some(0),
+                        renew_count: 0,
+                    };
+                    let _ = db.set_container_info(&cid_for_db, Some(&stopped));
+                }
+            })
+            .await;
             self.release_permit(challenge_id.as_str()).await;
         })
     }

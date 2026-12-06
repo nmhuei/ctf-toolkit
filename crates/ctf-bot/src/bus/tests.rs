@@ -928,3 +928,72 @@ fn wave15_slot_salvaged_and_veto_suggested_pivot_roundtrip_and_render_for_siblin
     );
     Ok(())
 }
+
+#[test]
+fn wave25_instance_rotation_barrier_bounds_peer_delta_and_claims() -> CtfResult<()> {
+    let dir = tempdir()?;
+    let mut bus = BotMessageBus::open(dir.path().join("wave25_rot_bus.jsonl"))?;
+    let cid = ChallengeId::from("99");
+
+    let _ = bus.append(
+        cid.clone(),
+        1,
+        "slot_1",
+        BusMessageKind::SurfaceClaim,
+        json!({
+            "slot_index": 1,
+            "surface": "stale-login-endpoint",
+            "attack_class": "stale-session",
+            "released": false
+        }),
+    )?;
+    let _ = bus.append(
+        cid.clone(),
+        1,
+        "slot_1",
+        BusMessageKind::VerifiedFact,
+        json!({
+            "slot_index": 1,
+            "fact": "old host http://10.99.99.1:9999 returned token=DEAD1234"
+        }),
+    )?;
+    let _ = bus.append(
+        cid.clone(),
+        1,
+        "slot_1",
+        BusMessageKind::DeadEnd,
+        json!({
+            "direction": "stale host probe",
+            "reason": "old host timed out"
+        }),
+    )?;
+    let _ = bus.append(
+        cid.clone(),
+        2,
+        "orchestrator",
+        BusMessageKind::OrchestratorNote,
+        json!({
+            "slot_index": 0,
+            "action": "instance_rotated",
+            "old_endpoint": "http://10.99.99.1:9999",
+            "endpoint": "http://10.42.0.7:8080"
+        }),
+    )?;
+    let _ = bus.append(
+        cid,
+        2,
+        "slot_1",
+        BusMessageKind::VerifiedFact,
+        json!({
+            "slot_index": 1,
+            "fact": "live host http://10.42.0.7:8080 returned nonce=LIVE9999"
+        }),
+    )?;
+
+    let delta = bus.format_peer_delta(0, "slot_0", 1_500)?;
+    assert!(delta.contains("LIVE9999"));
+    assert!(!delta.contains("DEAD1234"));
+    assert!(!delta.contains("stale-login-endpoint"));
+    assert!(!delta.contains("stale host probe"));
+    Ok(())
+}

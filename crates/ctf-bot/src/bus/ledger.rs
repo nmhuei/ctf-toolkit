@@ -27,6 +27,19 @@ fn strip_peer_tag(raw: &str) -> String {
 }
 
 impl BotMessageBus {
+    pub(crate) fn latest_instance_rotation_seq(items: &[BusEnvelope]) -> u64 {
+        items
+            .iter()
+            .filter(|env| {
+                matches!(env.kind, BusMessageKind::OrchestratorNote)
+                    && env.payload.get("action").and_then(Value::as_str)
+                        == Some("instance_rotated")
+            })
+            .map(|env| env.seq)
+            .max()
+            .unwrap_or(0)
+    }
+
     fn extract_active_surface_claims(items: &[BusEnvelope]) -> Vec<SurfaceClaimEntry> {
         let mut state: BTreeMap<(String, String), SurfaceClaimEntry> = BTreeMap::new();
         for env in items {
@@ -230,7 +243,19 @@ impl BotMessageBus {
             .and_then(|s| s.parse::<usize>().ok());
 
         let all_events = self.load_all()?;
-        let active_claims = Self::extract_active_surface_claims(&all_events);
+        let rotation_seq = Self::latest_instance_rotation_seq(&all_events);
+        let effective_since_seq = since_seq.max(rotation_seq);
+        let post_rotation_events: Vec<&BusEnvelope> = all_events
+            .iter()
+            .filter(|env| env.seq > rotation_seq)
+            .collect();
+        let active_claims = if rotation_seq == 0 {
+            Self::extract_active_surface_claims(&all_events)
+        } else {
+            let owned: Vec<BusEnvelope> =
+                post_rotation_events.iter().map(|e| (*e).clone()).collect();
+            Self::extract_active_surface_claims(&owned)
+        };
 
         let mut claim_lines: Vec<String> = Vec::new();
         for claim in active_claims {
@@ -254,7 +279,7 @@ impl BotMessageBus {
         let mut fact_lines: Vec<String> = Vec::new();
 
         for env in all_events.iter().rev() {
-            if env.seq <= since_seq {
+            if env.seq <= effective_since_seq {
                 continue;
             }
             if !exclude_trimmed.is_empty() && env.sender == exclude_trimmed {
