@@ -771,7 +771,7 @@ impl DualLedgerTracker {
                         .unwrap_or(4)
                         .saturating_mul(500),
                 )
-                .min(4_500);
+                .min(5_500);
             let evidence_milli: i64 = k_milli.saturating_mul(1_100) / 1_000;
             self.sprt_llr_milli = self
                 .sprt_llr_milli
@@ -822,13 +822,18 @@ impl DualLedgerTracker {
             .tokens_since_progress
             .saturating_add(input.turn_tokens);
 
-        let delta = tau_tok
+        let raw_delta = tau_tok
             .max(SPRT_WARN_THRESHOLD)
             .saturating_add(if input.in_loop || input.veto_disproved {
                 SPRT_WARN_THRESHOLD
             } else {
                 0
             });
+        let delta = if self.sprt_llr_milli < 0 && input.in_loop && !input.veto_disproved {
+            raw_delta.min(SPRT_UPPER_REPLAN.saturating_add(SPRT_WARN_THRESHOLD))
+        } else {
+            raw_delta
+        };
         self.sprt_llr_milli = self
             .sprt_llr_milli
             .saturating_add(delta)

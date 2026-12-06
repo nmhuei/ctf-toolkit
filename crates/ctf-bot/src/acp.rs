@@ -3178,13 +3178,10 @@ fn apply_session_update(update: AcpSessionUpdate, ctx: &mut TurnUpdateContext<'_
             }
         }
         if let Some(wd) = ctx.watchdog
-            && wd.max_tool_calls_per_turn > 0
-            && ctx.tracker.tool_calls_done >= wd.max_tool_calls_per_turn
+            && let Some((calls_done, cap)) =
+                ctx.tracker.check_tool_call_cap(wd.max_tool_calls_per_turn)
         {
-            return UpdateStepAction::EarlyAbort(LoopVerdict::TurnCapReached {
-                calls_done: ctx.tracker.tool_calls_done,
-                cap: wd.max_tool_calls_per_turn,
-            });
+            return UpdateStepAction::EarlyAbort(LoopVerdict::TurnCapReached { calls_done, cap });
         }
     }
 
@@ -5509,8 +5506,22 @@ for raw in sys.stdin:
             log_tx: None,
         };
         let action = apply_session_update(update, &mut ctx);
+        assert!(matches!(action, UpdateStepAction::Continue));
+        let mutating_update = AcpSessionUpdate {
+            session_id: String::from("sess-cap"),
+            kind: String::from("tool_call_update"),
+            raw: json!({
+                "toolCallId": "tc-2",
+                "title": "write_file",
+                "kind": "edit",
+                "status": "completed",
+                "rawInput": {"Path": "solve.py", "Content": "print(1)"},
+                "rawOutput": "{}"
+            }),
+        };
+        let mutating_action = apply_session_update(mutating_update, &mut ctx);
         assert!(matches!(
-            action,
+            mutating_action,
             UpdateStepAction::EarlyAbort(LoopVerdict::TurnCapReached {
                 calls_done: 1,
                 cap: 1,

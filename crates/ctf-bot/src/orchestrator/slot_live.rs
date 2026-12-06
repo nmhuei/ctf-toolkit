@@ -1020,11 +1020,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                 .saturating_add(scout_res.usage.total_tokens);
                             state.accum.scout_ms =
                                 state.accum.scout_ms.saturating_add(scout_res.elapsed_ms);
-                            if let Some(cid) = &scout_res.conversation_id {
-                                state.accum.record_conversation_id(Some(cid));
-                                state.scout_conversation_id = Some(cid.clone());
-                            }
                             if scout_res.unavailable {
+                                state.scout_conversation_id = None;
                                 state.fsm.on_scout_failure(scout_res.epoch, scout_res.reason.clone());
                                 ctx.status_writer.update_pair(ctx.slot_index, false, |p| {
                                     p.scout_verdict = String::from("unavailable");
@@ -1043,6 +1040,10 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                     state.self_emitted_seqs.insert(env.seq);
                                 }
                             } else {
+                                if let Some(cid) = &scout_res.conversation_id {
+                                    state.accum.record_conversation_id(Some(cid));
+                                    state.scout_conversation_id = Some(cid.clone());
+                                }
                                 let clean_pivot = scout_res
                                     .suggested_pivot
                                     .as_deref()

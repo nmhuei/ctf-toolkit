@@ -17,8 +17,8 @@ pub use loop_guard::{
     DEFAULT_MAX_ECHO_BYTES, DEFAULT_REPEAT_NUDGE_THRESHOLD, DEFAULT_REPEAT_PIVOT_THRESHOLD,
     LoopGuardConfig, LoopVerdict, RepeatTracker, RepeatVerdict, StuckLoopGuard,
     ToolCallObservation, canonicalize_tool_args, canonicalize_tool_name,
-    has_budget_for_new_attempt, hash_tool_call, is_readonly_inspection_tool,
-    normalize_error_signature, skeletonize_command_or_args,
+    has_budget_for_new_attempt, hash_tool_call, is_benign_bookkeeping_tool, is_poll_wait_tool,
+    is_readonly_inspection_tool, normalize_error_signature, skeletonize_command_or_args,
 };
 pub use spill::{
     DEFAULT_SPILL_MAX_BYTES, DEFAULT_TOOL_OUTPUT_PREVIEW_BYTES, MINIFIED_LINE_THRESHOLD,

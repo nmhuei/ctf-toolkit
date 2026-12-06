@@ -341,6 +341,20 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 p.filter_blocks = filter_blocks_now;
             }
         });
+        if state.stage_ledger.plan.is_some() {
+            ctx.stage_coordinator.clear_plan_with_epoch();
+            state.problem_engine.bump_epoch();
+            state.stage_ledger.clear_plan_for_monolithic();
+            state.active_stage_lease = None;
+            let _ = state.stage_ledger.save(&state.slot_paths.dir);
+            state.fsm.set_stage_phase(StagePhase::Monolithic);
+            state.pending_veto_pin = None;
+            let stage_progress_now = state.stage_progress_snapshot();
+            ctx.status_writer.update_and_flush(false, |snap| {
+                snap.stage_progress = stage_progress_now;
+            });
+        }
+        state.consecutive_warm_continuations = 0;
         append_scrubbed_live_log(
             &ctx.live_log_path,
             &format!(
@@ -2540,8 +2554,32 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 state.pending_surgical_repair = false;
             }
             AgyTurnOutcome::Interrupted { detail } => {
-                state.resume_session_id = None;
                 state.pending_surgical_repair = false;
+                if matches!(effective_loop_verdict, LoopVerdict::TurnCapReached { .. })
+                    && !outer_replan_triggered
+                    && turn.tool_calls_done >= 5
+                    && state.resume_session_id.is_some()
+                    && state.consecutive_warm_continuations < 2
+                {
+                    state.consecutive_warm_continuations =
+                        state.consecutive_warm_continuations.saturating_add(1);
+                    state.pending_veto_pin = Some(String::from(
+                        "Previous turn reached its tool-call checkpoint while progressing. Resume immediately from your working context, update scratch/STATE.md with confirmed invariants, converge into standalone solve.py, test it, and emit <!-- GOAL_COMPLETE -->.",
+                    ));
+                    salvage_post_turn_without_stage_reverify(state, ctx);
+                    append_scrubbed_live_log(
+                        &ctx.live_log_path,
+                        &format!(
+                            "slot_{} warm_continuation_after_turn_cap streak={}/2 model={}",
+                            ctx.slot_index, state.consecutive_warm_continuations, state.active_model
+                        ),
+                        ctx.compiled_flag_regex.as_ref(),
+                        None,
+                    );
+                    return None;
+                }
+                state.resume_session_id = None;
+                state.consecutive_warm_continuations = 0;
                 if is_self_induced_pivot_abort {
                     let base_reason = match &effective_loop_verdict {
                         LoopVerdict::HardPivot {
@@ -2676,8 +2714,35 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 ));
             }
             AgyTurnOutcome::TimedOut { detail } => {
-                state.resume_session_id = None;
                 state.pending_surgical_repair = false;
+                let timeout_is_clean_warm_candidate = turn.tool_calls_done >= 5
+                    && !matches!(effective_loop_verdict, LoopVerdict::HardPivot { .. })
+                    && !outer_replan_triggered
+                    && state.resume_session_id.is_some()
+                    && state.consecutive_warm_continuations < 2
+                    && (self.config.budgets.until_solved
+                        || state.timeout_retries_used < MAX_TIMEOUT_RETRIES_PER_SLOT);
+                if timeout_is_clean_warm_candidate && newly_verified_witnesses.is_empty() {
+                    state.timeout_retries_used = state.timeout_retries_used.saturating_add(1);
+                    state.consecutive_warm_continuations =
+                        state.consecutive_warm_continuations.saturating_add(1);
+                    state.pending_veto_pin = Some(String::from(
+                        "Previous turn hit its wall-time slice while actively progressing. Resume immediately from your working context without re-reading unchanged files, converge into standalone solve.py, test it, and emit <!-- GOAL_COMPLETE -->.",
+                    ));
+                    salvage_post_turn_without_stage_reverify(state, ctx);
+                    append_scrubbed_live_log(
+                        &ctx.live_log_path,
+                        &format!(
+                            "slot_{} warm_continuation_after_timeout streak={}/2 model={}",
+                            ctx.slot_index, state.consecutive_warm_continuations, state.active_model
+                        ),
+                        ctx.compiled_flag_regex.as_ref(),
+                        None,
+                    );
+                    return None;
+                }
+                state.resume_session_id = None;
+                state.consecutive_warm_continuations = 0;
                 if !newly_verified_witnesses.is_empty()
                     && state.stage_ledger.stage_transitions < MAX_STAGE_TRANSITIONS
                 {

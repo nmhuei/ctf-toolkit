@@ -1854,16 +1854,13 @@ impl AgyProcessHandle {
                                         }
                                     }
                                     if let Some(wd) = watchdog
-                                        && wd.max_tool_calls_per_turn > 0
-                                        && tracker.tool_calls_done >= wd.max_tool_calls_per_turn
+                                        && let Some((calls_done, cap)) =
+                                            tracker.check_tool_call_cap(wd.max_tool_calls_per_turn)
                                     {
                                         let _ = self.kill_tree().await;
                                         return Ok((
                                             tracker.last_result.clone(),
-                                            LoopVerdict::TurnCapReached {
-                                                calls_done: tracker.tool_calls_done,
-                                                cap: wd.max_tool_calls_per_turn,
-                                            },
+                                            LoopVerdict::TurnCapReached { calls_done, cap },
                                         ));
                                     }
                                     if let Some(verdict) = pending_nudge {
@@ -2582,7 +2579,8 @@ printf '%s\\n' '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"respo
             "#!/bin/sh\n\
 printf '%s\\n' '{\"event\":\"init\",\"conversation_id\":\"cid-cap\",\"init\":{\"model\":\"gemini-4-hydrogen-high\"}}'\n\
 printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"read_file\",\"tool_info\":{\"name\":\"read_file\",\"parameters\":{\"Path\":\"a\"},\"output\":\"1\"}}}'\n\
-printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_index\":2,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"read_file\",\"tool_info\":{\"name\":\"read_file\",\"parameters\":{\"Path\":\"b\"},\"output\":\"2\"}}}'\n\
+printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_index\":2,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"write_file\",\"tool_info\":{\"name\":\"write_file\",\"parameters\":{\"Path\":\"s1.py\",\"Content\":\"x=1\"},\"output\":\"{}\"}}}'\n\
+printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_index\":3,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"write_file\",\"tool_info\":{\"name\":\"write_file\",\"parameters\":{\"Path\":\"s2.py\",\"Content\":\"x=2\"},\"output\":\"{}\"}}}'\n\
 sleep 30\n",
         )?;
         let cap_spec = AgyLaunchSpec {

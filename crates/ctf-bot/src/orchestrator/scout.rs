@@ -613,6 +613,7 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
     rate_pacer: Arc<SlidingWindowRatePacer>,
     env: Phase2ScoutEnv,
     params: ScoutLaunchParams,
+    fallback_scout_model: Option<String>,
     cancel: CancellationToken,
 ) -> CtfResult<ScoutTurnResult> {
     let Phase2ScoutEnv {
@@ -703,17 +704,46 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
                     });
         }
     }
-    if !use_warm || cancel.is_cancelled() {
+    if cancel.is_cancelled() {
         return first_res;
     }
 
-    let should_retry_fresh = match &first_res {
-        Ok(res) => res.unavailable,
-        Err(_) => true,
+    let first_is_quota = scout_failure_is_quota(&first_res);
+    let (should_retry_fresh, use_fallback_model) = match &first_res {
+        Ok(res) if res.unavailable => {
+            let reason_low = res.reason.to_ascii_lowercase();
+            let is_filter_or_quota = reason_low.contains("filterblocked")
+                || reason_low.contains("filter")
+                || reason_low.contains("refus")
+                || first_is_quota;
+            let has_distinct_fallback = fallback_scout_model
+                .as_deref()
+                .is_some_and(|fb| !fb.eq_ignore_ascii_case(&params.scout_model));
+            (
+                use_warm || (is_filter_or_quota && has_distinct_fallback),
+                is_filter_or_quota && has_distinct_fallback,
+            )
+        }
+        Ok(_) => (false, false),
+        Err(_) => {
+            let has_distinct_fallback = fallback_scout_model
+                .as_deref()
+                .is_some_and(|fb| !fb.eq_ignore_ascii_case(&params.scout_model));
+            (
+                use_warm || (first_is_quota && has_distinct_fallback),
+                first_is_quota && has_distinct_fallback,
+            )
+        }
     };
     if !should_retry_fresh {
         return first_res;
     }
+
+    let retry_model = if use_fallback_model {
+        fallback_scout_model.unwrap_or(params.scout_model)
+    } else {
+        params.scout_model
+    };
 
     let mut prior_usage = AgyUsage::default();
     let mut prior_elapsed = 0u64;
@@ -733,7 +763,7 @@ async fn run_phase2_scout_inner<B: BotRunnerBackend + 'static>(
         epoch: params.epoch,
         scout_index: 0,
         is_recon_scout: false,
-        model: params.scout_model,
+        model: retry_model,
         proposed_technique: params.summary,
         worker_paths: scout_paths,
         challenge_dir: item.challenge_dir,
@@ -814,8 +844,15 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             live_pid: Arc::clone(&ctx.scout_live_pid),
             wall_deadline: ctx.wall_deadline,
         };
+        let fb_run_id = format!("{}-s{}-p2-fb", item.challenge.id, ctx.slot_index);
+        let fallback_model = self.pick_tier2_cross_family_scout_model(
+            &params.scout_model,
+            false,
+            Utc::now().timestamp(),
+            &fb_run_id,
+        );
         join_set.spawn(async move {
-            run_phase2_scout_inner(backend, rate_pacer, env, params, cancel).await
+            run_phase2_scout_inner(backend, rate_pacer, env, params, fallback_model, cancel).await
         });
     }
 
@@ -825,11 +862,19 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         params: ScoutLaunchParams,
         cancel: CancellationToken,
     ) -> CtfResult<ScoutTurnResult> {
+        let fb_run_id = format!("{}-s{}-p2-fb", env.item.challenge.id, env.slot_index);
+        let fallback_model = self.pick_tier2_cross_family_scout_model(
+            &params.scout_model,
+            false,
+            Utc::now().timestamp(),
+            &fb_run_id,
+        );
         run_phase2_scout_inner(
             Arc::clone(&self.backend),
             Arc::clone(&self.rate_pacer),
             env,
             params,
+            fallback_model,
             cancel,
         )
         .await

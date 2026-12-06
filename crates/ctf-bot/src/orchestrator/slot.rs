@@ -480,6 +480,7 @@ pub(super) struct SlotState {
     pub(super) last_seen_plan_id: Option<String>,
     pub(super) plan_churn_free_turns: u32,
     pub(super) consecutive_fast_failures: u32,
+    pub(super) consecutive_warm_continuations: u32,
     pub(super) problem_engine: ProblemEngine,
 }
 
@@ -1933,6 +1934,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             last_seen_plan_id: initial_seen_plan_id,
             plan_churn_free_turns: 0,
             consecutive_fast_failures: 0,
+            consecutive_warm_continuations: 0,
             problem_engine,
         };
 
@@ -2473,7 +2475,11 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             };
 
             let base_turn_timeout = if self.config.budgets.until_solved {
-                ctx.profile.solver_timeout_secs.max(420)
+                if using_opencode {
+                    ctx.profile.solver_timeout_secs.max(600)
+                } else {
+                    ctx.profile.solver_timeout_secs.max(420)
+                }
             } else {
                 ctx.profile.solver_timeout_secs
             };
@@ -3546,7 +3552,12 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             };
 
             if !actual_formal_dispatch
-                && matches!(turn.outcome, AgyTurnOutcome::Completed { .. })
+                && matches!(
+                    turn.outcome,
+                    AgyTurnOutcome::Completed { .. }
+                        | AgyTurnOutcome::TimedOut { .. }
+                        | AgyTurnOutcome::Interrupted { .. }
+                )
                 && turn.conversation_id.is_some()
             {
                 state.resume_session_id = turn.conversation_id.clone();

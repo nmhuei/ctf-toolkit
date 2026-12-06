@@ -481,21 +481,6 @@ impl AgyBotRunner {
             req.challenge_dir.display()
         );
 
-        let token_opt = (!req.mcp_token.trim().is_empty()).then_some(req.mcp_token.as_str());
-        let actor = format!("slot_{}", req.slot_index);
-        let mcp_ctx = McpConfigContext {
-            ctf_binary: &self.ctf_binary,
-            workspace_dir: &self.workspace_root,
-            challenge_id: &req.challenge_id,
-            role: WorkerRole::Solver,
-            slot_index: Some(req.slot_index),
-            actor: Some(&actor),
-            category: req.category.as_deref(),
-            token: token_opt,
-            hmac_secret: req.mcp_secret.as_deref(),
-        };
-        let oc_mcp_guard = write_opencode_mcp_config_guarded(&req.worker_paths.dir, &mcp_ctx)?;
-
         self.record_active_challenge_dir(&req.challenge_id, &req.challenge_dir);
         load_persisted_opencode_health(&self.workspace_root);
         let oc_ladder = self.resolve_opencode_ladder_for_turn(
@@ -528,7 +513,7 @@ impl AgyBotRunner {
             containers_conf_override: self.containers_conf_override.clone(),
             challenge_dir: Some(req.challenge_dir.clone()),
             extra_env: req.extra_env.clone(),
-            mcp_config_path: Some(oc_mcp_guard.path().to_path_buf()),
+            mcp_config_path: None,
             category: req.category.clone(),
         };
 
@@ -561,7 +546,6 @@ impl AgyBotRunner {
                 cold_out
             });
         }
-        drop(oc_mcp_guard);
         save_persisted_opencode_health(&self.workspace_root);
         let out = oc_res?;
 
@@ -638,6 +622,8 @@ impl AgyBotRunner {
         }
 
         let mut cp = before_cp;
+        let prior_facts_set: HashSet<String> = cp.verified_facts.iter().cloned().collect();
+        let mut new_turn_facts: Vec<String> = Vec::new();
         for path in &out.inspected_files {
             cp.record_inspected_file_in(path, Some(&req.worker_paths.dir));
         }
@@ -653,6 +639,11 @@ impl AgyBotRunner {
                 for line in cleaned.lines() {
                     let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
                     if is_high_signal_fact_line(&collapsed) {
+                        if !prior_facts_set.contains(&collapsed)
+                            && !new_turn_facts.contains(&collapsed)
+                        {
+                            new_turn_facts.push(collapsed.clone());
+                        }
                         cp.record_verified_fact(&collapsed);
                     }
                 }
@@ -689,7 +680,7 @@ impl AgyBotRunner {
             solver_path,
             veto_response: None,
             inspected_files: out.inspected_files,
-            verified_facts: cp.verified_facts,
+            verified_facts: new_turn_facts,
             last_tool_summary: out.last_command_summary,
             last_error_signature,
             solver_digest: after_digest,
@@ -944,6 +935,94 @@ fn finalize_scout_turn(input: ScoutTurnFinalizeInput) -> CtfResult<ScoutTurnResu
 
     let outcome = tracker.final_outcome(None);
     let harvested_facts = extract_scout_verified_facts(&tracker);
+    if !req.is_recon_scout {
+        let response_text = match &outcome {
+            AgyTurnOutcome::Completed { response, .. } => response.as_str(),
+            _ => tracker.accumulated_deltas.as_str(),
+        };
+        let bus = BotMessageBus::open(req.worker_paths.bus_jsonl.clone())?;
+        let recent = bus.read_since(0)?;
+        if let Some(verdict_env) = recent.iter().rev().find(|env| {
+            env.epoch == req.epoch
+                && matches!(env.kind, BusMessageKind::ScoutVerdict)
+                && req.slot_index.is_none_or(|want| {
+                    let tagged = env
+                        .payload
+                        .get("slot_index")
+                        .and_then(Value::as_u64)
+                        .and_then(|v| usize::try_from(v).ok());
+                    tagged.is_none() || tagged == Some(want)
+                })
+        }) {
+            let raw_feasible = verdict_env
+                .payload
+                .get("feasible")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let raw_reason = verdict_env
+                .payload
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("scout verdict recorded")
+                .to_owned();
+            let raw_evidence = verdict_env
+                .payload
+                .get("evidence")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let extracted_pivot = resolve_scout_suggested_pivot(
+                Some(&verdict_env.payload),
+                response_text,
+                compiled_regex.as_ref(),
+            );
+            let (feasible, reason, evidence, unavailable) = if resumed_warm_session {
+                let prior_phase1_grounded = scout_has_grounded_phase1_report(&req.worker_paths);
+                evaluate_scout_verdict_grounding_with_context(
+                    raw_feasible,
+                    raw_reason,
+                    raw_evidence,
+                    grounded_tool_calls,
+                    inspected_file_count,
+                    true,
+                    prior_phase1_grounded,
+                )
+            } else {
+                evaluate_scout_verdict_grounding(
+                    raw_feasible,
+                    raw_reason,
+                    raw_evidence,
+                    grounded_tool_calls,
+                    inspected_file_count,
+                )
+            };
+            let suggested_pivot = if !feasible && !unavailable {
+                extracted_pivot
+            } else {
+                None
+            };
+            let healthy_cid = matches!(outcome, AgyTurnOutcome::Completed { .. })
+                .then(|| tracker.conversation_id.clone())
+                .flatten();
+            return Ok(ScoutTurnResult {
+                epoch: req.epoch,
+                feasible,
+                reason,
+                evidence,
+                suggested_pivot,
+                unavailable,
+                usage: tracker.cumulative_usage(),
+                scout_report: None,
+                conversation_id: healthy_cid,
+                verified_facts: harvested_facts,
+                report_markdown: None,
+                grounded_tool_calls,
+                inspected_file_count,
+                tokens_already_accounted,
+                elapsed_ms,
+            });
+        }
+    }
     match outcome {
         AgyTurnOutcome::Completed { response, .. } => {
             if req.is_recon_scout {
@@ -985,87 +1064,6 @@ fn finalize_scout_turn(input: ScoutTurnFinalizeInput) -> CtfResult<ScoutTurnResu
                 });
             }
 
-            let bus = BotMessageBus::open(req.worker_paths.bus_jsonl.clone())?;
-            let recent = bus.read_since(0)?;
-            if let Some(verdict_env) = recent.iter().rev().find(|env| {
-                env.epoch == req.epoch
-                    && matches!(env.kind, BusMessageKind::ScoutVerdict)
-                    && req.slot_index.is_none_or(|want| {
-                        let tagged = env
-                            .payload
-                            .get("slot_index")
-                            .and_then(Value::as_u64)
-                            .and_then(|v| usize::try_from(v).ok());
-                        tagged.is_none() || tagged == Some(want)
-                    })
-            }) {
-                let raw_feasible = verdict_env
-                    .payload
-                    .get("feasible")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                let raw_reason = verdict_env
-                    .payload
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("scout verdict recorded")
-                    .to_owned();
-                let raw_evidence = verdict_env
-                    .payload
-                    .get("evidence")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let extracted_pivot = resolve_scout_suggested_pivot(
-                    Some(&verdict_env.payload),
-                    &response,
-                    compiled_regex.as_ref(),
-                );
-                let (feasible, reason, evidence, unavailable) = if resumed_warm_session {
-                    let prior_phase1_grounded =
-                        scout_has_grounded_phase1_report(&req.worker_paths);
-                    evaluate_scout_verdict_grounding_with_context(
-                        raw_feasible,
-                        raw_reason,
-                        raw_evidence,
-                        grounded_tool_calls,
-                        inspected_file_count,
-                        true,
-                        prior_phase1_grounded,
-                    )
-                } else {
-                    evaluate_scout_verdict_grounding(
-                        raw_feasible,
-                        raw_reason,
-                        raw_evidence,
-                        grounded_tool_calls,
-                        inspected_file_count,
-                    )
-                };
-                let suggested_pivot = if !feasible && !unavailable {
-                    extracted_pivot
-                } else {
-                    None
-                };
-                return Ok(ScoutTurnResult {
-                    epoch: req.epoch,
-                    feasible,
-                    reason,
-                    evidence,
-                    suggested_pivot,
-                    unavailable,
-                    usage: tracker.cumulative_usage(),
-                    scout_report: None,
-                    conversation_id: tracker.conversation_id.clone(),
-                    verified_facts: harvested_facts,
-                    report_markdown: None,
-                    grounded_tool_calls,
-                    inspected_file_count,
-                    tokens_already_accounted,
-                    elapsed_ms,
-                });
-            }
-
             Ok(ScoutTurnResult {
                 epoch: req.epoch,
                 feasible: true,
@@ -1079,7 +1077,7 @@ fn finalize_scout_turn(input: ScoutTurnFinalizeInput) -> CtfResult<ScoutTurnResu
                 unavailable: true,
                 usage: tracker.cumulative_usage(),
                 scout_report: None,
-                conversation_id: tracker.conversation_id.clone(),
+                conversation_id: None,
                 verified_facts: harvested_facts,
                 report_markdown: None,
                 grounded_tool_calls,
@@ -1097,7 +1095,7 @@ fn finalize_scout_turn(input: ScoutTurnFinalizeInput) -> CtfResult<ScoutTurnResu
             unavailable: true,
             usage: tracker.cumulative_usage(),
             scout_report: None,
-            conversation_id: tracker.conversation_id.clone(),
+            conversation_id: None,
             verified_facts: harvested_facts,
             report_markdown: None,
             grounded_tool_calls,
@@ -3051,10 +3049,11 @@ impl BotRunnerBackend for AgyBotRunner {
                         acp_client.sweep_slot_subprocesses(&sweep_dir, turn_start_ticks);
                     })
                     .await;
-                    if turn_res.is_ok()
+                    let can_park_scout = matches!(turn_res, Ok((_, LoopVerdict::Continue)))
+                        && matches!(tracker.final_outcome(None), AgyTurnOutcome::Completed { .. })
                         && req.slot_index.is_some()
-                        && session.client().is_alive()
-                    {
+                        && session.client().is_alive();
+                    if can_park_scout {
                         if tracker.conversation_id.is_none() {
                             tracker.conversation_id = Some(session.session_id().to_owned());
                         }

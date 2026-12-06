@@ -59,13 +59,14 @@ pub const OPENCODE_TOOL_OUTPUT_SPILL_LINES: usize = 2_000;
 const MAX_SPILLED_TOOL_OUTPUT_PATHS: usize = 64;
 
 const MIN_ROTATION_REMAINING_SECS: u64 = 15;
+const MAX_ROTATION_REMAINING_FLOOR_SECS: u64 = 75;
 const OPENCODE_MODEL_COOLDOWN_SECS: u64 = 180;
 const OPENCODE_MAX_COOLDOWN_SECS: u64 = 900;
 const OPENCODE_HEALTH_TTL_SECS: u64 = 900;
 const OPENCODE_HEALTH_FILE_NAME: &str = "opencode_health.json";
 const OPENCODE_TIMEOUT_COOLDOWN_SECS: u64 = 90;
 const OPENCODE_FAILURE_COOLDOWN_BASE_SECS: u64 = 60;
-const DEFAULT_OPENCODE_FIRST_EVENT_TIMEOUT_SECS: u64 = 45;
+const DEFAULT_OPENCODE_FIRST_EVENT_TIMEOUT_SECS: u64 = 90;
 const DEFAULT_OPENCODE_IDLE_EVENT_TIMEOUT_SECS: u64 = 150;
 const DECOMPOSER_OPENCODE_FIRST_EVENT_TIMEOUT_SECS: u64 = 12;
 const DECOMPOSER_OPENCODE_IDLE_EVENT_TIMEOUT_SECS: u64 = 18;
@@ -205,6 +206,11 @@ fn is_transient_server_error(error_type: &str, message: &str, status: Option<u16
         || combined.contains("status 503")
         || combined.contains("status 504")
         || combined.contains("status 529")
+        || combined.contains("econnreset")
+        || combined.contains("transport:")
+        || combined.contains("socket closed")
+        || combined.contains("socket hang up")
+        || combined.contains("connection reset")
 }
 
 fn build_opencode_child_env_from(
@@ -2054,6 +2060,7 @@ fn build_opencode_args(
     };
     let mut args = vec![
         String::from("run"),
+        String::from("--standalone"),
         String::from("--auto"),
         String::from("--format"),
         String::from("json"),
@@ -2145,7 +2152,7 @@ fn compute_effective_opencode_timeouts(
     let first = if abort_on_tool_use {
         raw_first.min(DECOMPOSER_OPENCODE_FIRST_EVENT_TIMEOUT_SECS)
     } else if watchdog.is_some() {
-        raw_first.clamp(15, 45)
+        raw_first.clamp(15, 90)
     } else {
         raw_first
     };
@@ -4028,8 +4035,10 @@ pub async fn run_opencode_turn_with_rotation(
                     }
                     Err(_) => (next_ranked.first().cloned(), None),
                 };
+                let min_rot_rem = (cfg.timeout_secs / 5)
+                    .clamp(MIN_ROTATION_REMAINING_SECS, MAX_ROTATION_REMAINING_FLOOR_SECS);
                 if let Some(ref next_model) = next_healthy_opt
-                    && remaining >= Duration::from_secs(MIN_ROTATION_REMAINING_SECS)
+                    && remaining >= Duration::from_secs(min_rot_rem)
                     && rotations_done < cfg.max_model_rotations
                 {
                     step_index = step_index.saturating_add(1);
@@ -4358,7 +4367,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn run_opencode_turn_with_rotation_rotates_on_429_preserves_session_and_forbids_standalone()
+    async fn run_opencode_turn_with_rotation_rotates_on_429_preserves_session_and_uses_standalone()
     -> CtfResult<()> {
         use crate::stream::{StreamDigestCursor, digest_ndjson_file_incremental};
         use std::os::unix::fs::PermissionsExt;
@@ -4385,8 +4394,8 @@ with open("invocations.jsonl", "a", encoding="utf-8") as fh:
         "tmp": os.environ.get("TMP", ""),
     }) + "\n")
 
-if "--standalone" in args:
-    sys.stderr.write("forbidden --standalone flag passed\n")
+if "--standalone" not in args:
+    sys.stderr.write("missing required --standalone flag\n")
     sys.exit(99)
 
 model = ""
@@ -4579,7 +4588,7 @@ sys.exit(97)
                 .and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
-            assert!(!args.contains(&"--standalone"));
+            assert!(args.contains(&"--standalone"));
             assert!(args.contains(&"--auto"));
             assert!(args.contains(&"--format"));
             assert!(args.contains(&"json"));
@@ -5202,7 +5211,7 @@ time.sleep(20)
         );
         let (solver_first, solver_idle) =
             compute_effective_opencode_timeouts(Some(solver_wd), false);
-        assert_eq!(solver_first, 45);
+        assert_eq!(solver_first, 90);
         assert_eq!(solver_idle, 120);
 
         let tight_wd = StreamWatchdogConfig {
@@ -5222,7 +5231,7 @@ time.sleep(20)
             max_tool_calls_per_turn: 40,
         };
         let (huge_first, huge_idle) = compute_effective_opencode_timeouts(Some(huge_wd), false);
-        assert_eq!(huge_first, 45);
+        assert_eq!(huge_first, 90);
         assert_eq!(huge_idle, 150);
 
         assert!(is_read_only_inspection_tool("read"));

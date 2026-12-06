@@ -12,6 +12,10 @@ use ctf_solver::verifier::{
 use regex::Regex;
 use serde_json::Value;
 
+use crate::guard::{
+    canonicalize_tool_name, is_benign_bookkeeping_tool, is_poll_wait_tool,
+    is_readonly_inspection_tool,
+};
 use crate::stages::CapturedEscalateCall;
 
 use super::parser::{
@@ -685,6 +689,8 @@ pub struct AgyTurnTracker {
     pub consecutive_zero_output_errors: u32,
     pub total_error_steps: u32,
     pub tool_calls_done: u32,
+    pub mutating_tool_calls_done: u32,
+    pub read_only_tool_calls_done: u32,
     pub tool_errors: u32,
     pub mcp_calls_done: u32,
     pub first_tool_ms: Option<u64>,
@@ -748,6 +754,8 @@ impl Default for AgyTurnTracker {
             consecutive_zero_output_errors: 0,
             total_error_steps: 0,
             tool_calls_done: 0,
+            mutating_tool_calls_done: 0,
+            read_only_tool_calls_done: 0,
             tool_errors: 0,
             mcp_calls_done: 0,
             first_tool_ms: None,
@@ -1057,6 +1065,32 @@ impl AgyTurnTracker {
                             .as_deref()
                             .or_else(|| su.tool_info.as_ref().and_then(|ti| ti.name.as_deref()))
                             .unwrap_or_default();
+                        if !failed_state {
+                            let canonical_for_cap = canonicalize_tool_name(tname);
+                            let args_for_cap = su
+                                .tool_info
+                                .as_ref()
+                                .and_then(|ti| ti.parameters.as_ref())
+                                .and_then(|p| {
+                                    if tname == "run_command" {
+                                        extract_command_line(p)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or_default();
+                            if is_benign_bookkeeping_tool(tname)
+                                || is_poll_wait_tool(tname)
+                                || canonical_for_cap.eq_ignore_ascii_case("ctf_submit_scout_verdict")
+                            {
+                            } else if is_readonly_inspection_tool(tname, &args_for_cap) {
+                                self.read_only_tool_calls_done =
+                                    self.read_only_tool_calls_done.saturating_add(1);
+                            } else {
+                                self.mutating_tool_calls_done =
+                                    self.mutating_tool_calls_done.saturating_add(1);
+                            }
+                        }
                         if !tname.is_empty() {
                             self.last_tool_name = Some(tname.to_owned());
                         }
@@ -1343,6 +1377,20 @@ impl AgyTurnTracker {
 
     pub fn tool_receipts(&self) -> &[ToolReceipt] {
         &self.tool_receipts
+    }
+
+    pub fn check_tool_call_cap(&self, mutating_cap: u32) -> Option<(u32, u32)> {
+        if mutating_cap == 0 {
+            return None;
+        }
+        if self.mutating_tool_calls_done >= mutating_cap {
+            return Some((self.mutating_tool_calls_done, mutating_cap));
+        }
+        let read_only_cap = mutating_cap.saturating_mul(2).max(64);
+        if self.read_only_tool_calls_done >= read_only_cap {
+            return Some((self.read_only_tool_calls_done, read_only_cap));
+        }
+        None
     }
 
     pub fn latest_receipt_seq(&self) -> u64 {

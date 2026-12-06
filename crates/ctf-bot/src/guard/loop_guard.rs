@@ -218,9 +218,14 @@ const BENIGN_BOOKKEEPING_TOOLS: &[&str] = &[
     "notify_user",
 ];
 
-fn is_benign_bookkeeping_tool(tool_name: &str) -> bool {
+pub fn is_benign_bookkeeping_tool(tool_name: &str) -> bool {
     let tool_norm = canonicalize_tool_name(tool_name).to_ascii_lowercase();
     BENIGN_BOOKKEEPING_TOOLS.contains(&tool_norm.as_str())
+}
+
+pub fn is_poll_wait_tool(tool_name: &str) -> bool {
+    let tool_norm = canonicalize_tool_name(tool_name).to_ascii_lowercase();
+    POLL_WAIT_TOOLS.contains(&tool_norm.as_str())
 }
 
 struct GuardRegexes {
@@ -469,13 +474,16 @@ pub fn normalize_error_signature(
             .as_ref()
             .is_some_and(|re| re.is_match(seg))
     };
+    let is_caret_pointer = |seg: &str| -> bool {
+        !seg.is_empty() && seg.bytes().all(|b| matches!(b, b'^' | b'~' | b' ' | b'\t'))
+    };
     let clean_excerpt = error_excerpt
         .map(|raw| {
             let kept: Vec<&str> = raw
                 .lines()
                 .flat_map(|line| line.split(" | "))
                 .map(str::trim)
-                .filter(|l| !l.is_empty() && !is_boilerplate(l))
+                .filter(|l| !l.is_empty() && !is_boilerplate(l) && !is_caret_pointer(l))
                 .collect();
             let tail: Vec<&str> = kept
                 .into_iter()
@@ -936,7 +944,7 @@ fn is_transient_probe_error(obs: &ToolCallObservation) -> bool {
     {
         return true;
     }
-    if matches!(obs.exit_code, Some(124 | 137)) {
+    if matches!(obs.exit_code, Some(-1 | 124 | 137 | 143)) {
         return true;
     }
     if obs.error_class.as_deref().is_some_and(|c| {
@@ -969,7 +977,30 @@ fn is_transient_probe_error(obs: &ToolCallObservation) -> bool {
             || low.contains("gateway timeout")
             || low.contains("broken pipe")
             || low.contains("brokenpipe")
+            || low.contains("terminated by signal")
+            || low.contains("was canceled")
+            || low.contains("was cancelled")
     })
+}
+
+fn is_inline_code_command(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    let trimmed = lower.trim();
+    for prefix in ["python3 ", "python ", "node ", "ruby ", "perl ", "bash ", "sh "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            let rest_t = rest.trim_start();
+            if rest_t.starts_with("-c ")
+                || rest_t.starts_with("-c'")
+                || rest_t.starts_with("-c\"")
+                || rest_t.starts_with("-e ")
+                || rest_t.starts_with("-e'")
+                || rest_t.starts_with("-e\"")
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_quiet_search_or_compare_exit1(
@@ -1064,6 +1095,8 @@ struct L2Entry {
 struct L3Entry {
     sig: String,
     cmd_key: String,
+    exact_hash: String,
+    call_seq: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -1113,6 +1146,7 @@ pub struct StuckLoopGuard {
     consecutive_poll_waits: usize,
     last_poll_output_hash: Option<u64>,
     edit_epoch: u64,
+    call_seq: u64,
 }
 
 impl Default for StuckLoopGuard {
@@ -1136,6 +1170,7 @@ impl StuckLoopGuard {
             consecutive_poll_waits: 0,
             last_poll_output_hash: None,
             edit_epoch: 0,
+            call_seq: 0,
         }
     }
 
@@ -1159,6 +1194,7 @@ impl StuckLoopGuard {
         self.consecutive_poll_waits = 0;
         self.last_poll_output_hash = None;
         self.edit_epoch = 0;
+        self.call_seq = 0;
     }
 
     fn evaluate_probe_sweep(
@@ -1318,6 +1354,8 @@ impl StuckLoopGuard {
             self.consecutive_denials = 0;
             return LoopVerdict::Continue;
         }
+        self.call_seq = self.call_seq.saturating_add(1);
+        let cur_call_seq = self.call_seq;
 
         let is_read_only = READ_ONLY_TOOLS.contains(&tool_norm.as_str());
         let is_edit = EDIT_TOOLS.contains(&tool_norm.as_str());
@@ -1454,9 +1492,14 @@ impl StuckLoopGuard {
                     self.config.l3_failure_repeat_threshold.max(2)
                 };
                 let l3_cap = self.config.l3_window.max(l3_threshold);
+                let l3_horizon = u64::try_from(l3_cap).unwrap_or(10);
+                self.l3_window
+                    .retain(|entry| cur_call_seq.saturating_sub(entry.call_seq) <= l3_horizon);
                 self.l3_window.push_back(L3Entry {
                     sig: namespaced.clone(),
                     cmd_key: cmd_key.clone(),
+                    exact_hash: exact_hash.clone(),
+                    call_seq: cur_call_seq,
                 });
                 while self.l3_window.len() > l3_cap {
                     self.l3_window.pop_front();
@@ -1467,6 +1510,26 @@ impl StuckLoopGuard {
                     .filter(|entry| entry.sig == namespaced)
                     .count();
                 if l3_count >= l3_threshold {
+                    let is_modified_inline_retry = is_run_command
+                        && is_inline_code_command(&obs.args_canonical)
+                        && self
+                            .l3_window
+                            .iter()
+                            .filter(|entry| entry.sig == namespaced && entry.exact_hash == exact_hash)
+                            .count()
+                            < l3_threshold;
+                    if is_modified_inline_retry && l3_count < l3_threshold.max(4) {
+                        return LoopVerdict::NudgeWithEcho {
+                            layer: 3,
+                            reason: format!(
+                                "inline one-liner failed {l3_count} times with `{namespaced}`"
+                            ),
+                            diagnosis_echo: cap_utf8_bytes(
+                                "Repeated inline one-liner error detected. Write a reusable script in scratch/ via write_file instead of escaping inline `-c`/`-e` shell strings.",
+                                self.config.max_echo_bytes,
+                            ),
+                        };
+                    }
                     return LoopVerdict::HardPivot {
                         layer: 3,
                         reason: format!(
@@ -2727,5 +2790,72 @@ mod unit_tests {
             }
         }
         assert!(hit_pivot);
+    }
+
+    #[test]
+    fn wave23a_l3_call_horizon_expiry_inline_nudge_and_signal_transient() {
+        let mut guard = StuckLoopGuard::default();
+        let inline_a = ToolCallObservation {
+            tool_name: String::from("run_command"),
+            args_canonical: String::from("python3 -c 'print(\"\\x\")'"),
+            exit_code: Some(1),
+            error_class: Some(String::from("SyntaxError")),
+            error_excerpt: Some(String::from("    ^\nSyntaxError: unexpected character")),
+            ..ToolCallObservation::default()
+        };
+        let inline_b = ToolCallObservation {
+            tool_name: String::from("run_command"),
+            args_canonical: String::from("python3 -c 'print(\"\\y\")'"),
+            exit_code: Some(1),
+            error_class: Some(String::from("SyntaxError")),
+            error_excerpt: Some(String::from("      ^\nSyntaxError: unexpected character")),
+            ..ToolCallObservation::default()
+        };
+        assert_eq!(guard.record_tool_call(&inline_a), LoopVerdict::Continue);
+        assert!(matches!(
+            guard.record_tool_call(&inline_b),
+            LoopVerdict::NudgeWithEcho { layer: 3, .. }
+        ));
+
+        let mut horizon_guard = StuckLoopGuard::default();
+        assert_eq!(
+            horizon_guard.record_tool_call(&inline_a),
+            LoopVerdict::Continue
+        );
+        for step in 0..12 {
+            let ok_call = ToolCallObservation {
+                tool_name: String::from("run_command"),
+                args_canonical: format!("python3 scratch/step_{step}.py"),
+                exit_code: Some(0),
+                output_hash: Some(format!("ok_{step}")),
+                ..ToolCallObservation::default()
+            };
+            assert_eq!(horizon_guard.record_tool_call(&ok_call), LoopVerdict::Continue);
+        }
+        assert_eq!(
+            horizon_guard.record_tool_call(&inline_a),
+            LoopVerdict::Continue
+        );
+
+        let sig_killed = ToolCallObservation {
+            tool_name: String::from("run_command"),
+            args_canonical: String::from("python3 scratch/probe.py"),
+            exit_code: Some(-1),
+            error_class: Some(String::from("tool_error")),
+            error_excerpt: Some(String::from("Command was terminated by signal or canceled.")),
+            ..ToolCallObservation::default()
+        };
+        assert!(is_transient_probe_error(&sig_killed));
+        let mut sig_guard = StuckLoopGuard::default();
+        for _ in 0..4 {
+            assert!(!matches!(
+                sig_guard.record_tool_call(&sig_killed),
+                LoopVerdict::HardPivot { .. }
+            ));
+        }
+        assert!(matches!(
+            sig_guard.record_tool_call(&sig_killed),
+            LoopVerdict::HardPivot { layer: 3, .. }
+        ));
     }
 }
