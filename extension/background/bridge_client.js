@@ -82,6 +82,28 @@ export class BridgeClient {
     this.activeStreams = new Map();
   }
 
+  async loadBundledConfig() {
+    try {
+      const url = chrome.runtime.getURL('local_bridge.json');
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) return false;
+      const cfg = await resp.json();
+      let changed = false;
+      if (typeof cfg.token === 'string' && cfg.token.trim()) {
+        this.token = cfg.token.trim();
+        changed = true;
+      }
+      const p = Number(cfg.port);
+      if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+        this.port = p;
+        changed = true;
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
   async init() {
     const data = await chrome.storage.local.get([
       'bridge_token',
@@ -95,6 +117,7 @@ export class BridgeClient {
     }
     this.allowedHostsRaw = typeof data.bridge_allowed_hosts === 'string' ? data.bridge_allowed_hosts : '';
     this.allowedHosts = normalizeAllowedHosts(this.allowedHostsRaw);
+    await this.loadBundledConfig();
     this.connect();
   }
 
@@ -229,9 +252,10 @@ export class BridgeClient {
   }
 
   scheduleReconnect() {
-    if (this.reconnectTimer || !this.token) return;
-    this.reconnectTimer = setTimeout(() => {
+    if (this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
+      await this.loadBundledConfig();
       this.connect();
     }, RECONNECT_DELAY_MS);
   }

@@ -34,6 +34,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
       });
     } else if (request.action === 'RECONNECT') {
       bridge.disconnect(false);
+      await bridge.loadBundledConfig();
       bridge.connect();
       sendResponse({ status: 'reconnecting' });
     } else if (request.action === 'SAVE_SETTINGS') {

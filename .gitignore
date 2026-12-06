@@ -47,6 +47,7 @@ cover/
 
 # Environments
 .env
+extension/local_bridge.json
 .venv
 env/
 venv/
