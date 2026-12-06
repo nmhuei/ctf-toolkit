@@ -13,7 +13,7 @@ use ctf_solver::sandbox::{
     build_sanitized_env, detect_host_total_memory_bytes, resolve_worker_ssd_tmp_dir,
     sweep_cgroup_subprocesses_in_dir,
 };
-use ctf_storage::atomic::{MODE_DIR_PRIVATE, ensure_dir_mode};
+use ctf_storage::atomic::{AtomicFile, MODE_DIR_PRIVATE, MODE_PRIVATE, ensure_dir_mode};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -45,6 +45,10 @@ pub const ACP_DEFAULT_CANCEL_GRACE_MS: u64 = 2_000;
 pub const ACP_DEFAULT_CLOSE_TIMEOUT_MS: u64 = 3_000;
 pub const ACP_MAX_CONSECUTIVE_BOOT_FAILURES: u32 = 3;
 pub const ACP_MAX_REGISTERED_MCP_SERVERS: usize = 6;
+pub const ACP_MAX_SESSIONS_BEFORE_ROTATE: u64 = 8;
+pub const ACP_DEFAULT_MCP_IDLE_TIMEOUT_SECS: u64 = 420;
+pub const ACP_ROTATE_TREE_RSS_BYTES: u64 = 1_536 * 1024 * 1024;
+pub const ACP_ROTATE_LAPTOP_TREE_RSS_BYTES: u64 = 768 * 1024 * 1024;
 pub const ACP_SERVER_MEMORY_MAX_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 pub const ACP_SERVER_MEMORY_HIGH_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub const ACP_SERVER_LAPTOP_MEMORY_THRESHOLD_BYTES: u64 = 20 * 1024 * 1024 * 1024;
@@ -64,6 +68,9 @@ const ACP_STDERR_TAIL_LINES: usize = 16;
 const ACP_STDERR_LINE_MAX_BYTES: usize = 512;
 const ACP_MAX_COMPLETED_TOOL_IDS: usize = 512;
 const ACP_RPC_ERROR_DATA_MAX_BYTES: usize = 1_024;
+const ACP_MCP_SESSION_GUARD_ENV: &str = "CTF_MCP_SESSION_GUARD_FILE";
+const ACP_MCP_IDLE_TIMEOUT_ENV: &str = "CTF_MCP_IDLE_TIMEOUT_SECS";
+const ACP_TREE_RSS_MAX_PROCS: usize = 64;
 
 fn lock_unpoisoned<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -264,6 +271,8 @@ pub struct AcpPoolConfig {
     pub close_timeout: Duration,
     pub max_consecutive_boot_failures: u32,
     pub max_registered_mcp_servers: usize,
+    pub max_sessions_before_rotate: u64,
+    pub max_tree_rss_bytes: u64,
     pub server_log_path: Option<PathBuf>,
     pub containers_conf_override: Option<PathBuf>,
     pub challenge_dir: Option<PathBuf>,
@@ -283,6 +292,10 @@ impl AcpPoolConfig {
             close_timeout: Duration::from_millis(ACP_DEFAULT_CLOSE_TIMEOUT_MS),
             max_consecutive_boot_failures: ACP_MAX_CONSECUTIVE_BOOT_FAILURES,
             max_registered_mcp_servers: ACP_MAX_REGISTERED_MCP_SERVERS,
+            max_sessions_before_rotate: ACP_MAX_SESSIONS_BEFORE_ROTATE,
+            max_tree_rss_bytes: acp_rotate_tree_rss_limit_for_host(
+                detect_host_total_memory_bytes(),
+            ),
             server_log_path: None,
             containers_conf_override: None,
             challenge_dir: None,
@@ -317,6 +330,16 @@ impl AcpPoolConfig {
 
     pub fn with_max_registered_mcp_servers(mut self, cap: usize) -> Self {
         self.max_registered_mcp_servers = cap.max(1);
+        self
+    }
+
+    pub fn with_max_sessions_before_rotate(mut self, cap: u64) -> Self {
+        self.max_sessions_before_rotate = cap.max(1);
+        self
+    }
+
+    pub fn with_max_tree_rss_bytes(mut self, bytes: u64) -> Self {
+        self.max_tree_rss_bytes = bytes;
         self
     }
 
@@ -1661,6 +1684,95 @@ type PendingMap = Arc<StdMutex<HashMap<u64, oneshot::Sender<Result<Value, AcpRpc
 type SessionMap = Arc<StdMutex<HashMap<String, AcpSessionEntry>>>;
 type SecretGuardMap = Arc<StdMutex<HashMap<ChallengeId, Vec<AcpMcpSecretGuard>>>>;
 
+fn acp_rotate_tree_rss_limit_for_host(host_total_mem_bytes: Option<u64>) -> u64 {
+    if host_total_mem_bytes
+        .is_some_and(|total| total <= ACP_SERVER_LAPTOP_MEMORY_THRESHOLD_BYTES)
+    {
+        ACP_ROTATE_LAPTOP_TREE_RSS_BYTES
+    } else {
+        ACP_ROTATE_TREE_RSS_BYTES
+    }
+}
+
+fn parse_proc_statm_rss_bytes(raw: &str, page_size: u64) -> Option<u64> {
+    let resident_pages = raw.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+    Some(resident_pages.saturating_mul(page_size))
+}
+
+#[cfg(target_os = "linux")]
+fn read_process_tree_rss_bytes(root_pid: u32) -> Option<u64> {
+    let page_size: u64 = 4_096;
+    let mut visited: HashSet<u32> = HashSet::new();
+    let mut queue: VecDeque<u32> = VecDeque::new();
+    queue.push_back(root_pid);
+    visited.insert(root_pid);
+    let mut total_rss: u64 = 0;
+    let mut sampled_any = false;
+
+    while let Some(pid) = queue.pop_front() {
+        if let Ok(statm) = std::fs::read_to_string(format!("/proc/{pid}/statm"))
+            && let Some(rss) = parse_proc_statm_rss_bytes(&statm, page_size)
+        {
+            total_rss = total_rss.saturating_add(rss);
+            sampled_any = true;
+        }
+        if visited.len() >= ACP_TREE_RSS_MAX_PROCS {
+            continue;
+        }
+        if let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) {
+            for entry in tasks.flatten() {
+                if visited.len() >= ACP_TREE_RSS_MAX_PROCS {
+                    break;
+                }
+                let children_path = entry.path().join("children");
+                if let Ok(children_raw) = std::fs::read_to_string(&children_path) {
+                    for tok in children_raw.split_whitespace() {
+                        if visited.len() >= ACP_TREE_RSS_MAX_PROCS {
+                            break;
+                        }
+                        if let Ok(child_pid) = tok.parse::<u32>()
+                            && visited.insert(child_pid)
+                        {
+                            queue.push_back(child_pid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    sampled_any.then_some(total_rss)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_process_tree_rss_bytes(_root_pid: u32) -> Option<u64> {
+    None
+}
+
+struct SessionMcpGuardFile {
+    path: PathBuf,
+}
+
+impl SessionMcpGuardFile {
+    fn create(dir: &Path, server_pid: Option<u32>, seq: u64) -> Option<Self> {
+        let _ = ensure_dir_mode(dir, MODE_DIR_PRIVATE);
+        let pid_tag = server_pid.unwrap_or_else(std::process::id);
+        let path = dir.join(format!("mcp_sess_{pid_tag}_{seq}.alive"));
+        AtomicFile::write_atomic(&path, b"1\n", MODE_PRIVATE).ok()?;
+        Some(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for SessionMcpGuardFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 fn acp_server_memory_limits_for_host(host_total_mem_bytes: Option<u64>) -> (u64, u64) {
     if host_total_mem_bytes
         .is_some_and(|total| total <= ACP_SERVER_LAPTOP_MEMORY_THRESHOLD_BYTES)
@@ -1840,6 +1952,9 @@ pub struct AcpClient {
     alive: Arc<AtomicBool>,
     stderr_tail: Arc<StdMutex<VecDeque<String>>>,
     registered_mcp_names: Arc<StdMutex<HashSet<String>>>,
+    spawned_mcp_attachments: AtomicU64,
+    opened_session_count: AtomicU64,
+    session_guard_seq: AtomicU64,
     owned_secret_guards: SecretGuardMap,
     capabilities: AcpCapabilities,
     child_pid: Option<u32>,
@@ -2093,6 +2208,9 @@ impl AcpClient {
             alive,
             stderr_tail,
             registered_mcp_names,
+            spawned_mcp_attachments: AtomicU64::new(0),
+            opened_session_count: AtomicU64::new(0),
+            session_guard_seq: AtomicU64::new(1),
             owned_secret_guards,
             capabilities: AcpCapabilities::default(),
             child_pid,
@@ -2176,6 +2294,18 @@ impl AcpClient {
 
     pub fn registered_mcp_count(&self) -> usize {
         lock_unpoisoned(&self.registered_mcp_names).len()
+    }
+
+    pub fn spawned_mcp_count(&self) -> u64 {
+        self.spawned_mcp_attachments.load(Ordering::SeqCst)
+    }
+
+    pub fn opened_session_count(&self) -> u64 {
+        self.opened_session_count.load(Ordering::SeqCst)
+    }
+
+    pub fn process_tree_rss_bytes(&self) -> Option<u64> {
+        self.child_pid.and_then(read_process_tree_rss_bytes)
     }
 
     pub fn release_challenge_secrets(&self, challenge_id: &ChallengeId) -> usize {
@@ -2383,6 +2513,16 @@ impl AcpClient {
             None,
         );
 
+        let session_mcp_guard = if !spec.mcp_attachments.is_empty() {
+            let seq = self.session_guard_seq.fetch_add(1, Ordering::SeqCst);
+            SessionMcpGuardFile::create(&self.ssd_tmp_dir, self.child_pid, seq)
+        } else {
+            None
+        };
+        let session_guard_env_val = session_mcp_guard
+            .as_ref()
+            .map(|g| g.path().to_string_lossy().into_owned());
+
         let mut mcp_servers_json = Vec::with_capacity(spec.mcp_attachments.len());
         let mut new_guards = Vec::with_capacity(spec.mcp_attachments.len());
         let mut new_names = Vec::with_capacity(spec.mcp_attachments.len());
@@ -2396,6 +2536,40 @@ impl AcpClient {
                         value: val_str.to_owned(),
                     });
                 }
+            }
+            if let Some(ref guard_path) = session_guard_env_val
+                && !attachment
+                    .server
+                    .env
+                    .iter()
+                    .any(|e| e.name == ACP_MCP_SESSION_GUARD_ENV)
+            {
+                attachment.server.env.push(AcpEnvVar {
+                    name: String::from(ACP_MCP_SESSION_GUARD_ENV),
+                    value: guard_path.clone(),
+                });
+            }
+            if !attachment
+                .server
+                .env
+                .iter()
+                .any(|e| e.name == ACP_MCP_IDLE_TIMEOUT_ENV)
+            {
+                attachment.server.env.push(AcpEnvVar {
+                    name: String::from(ACP_MCP_IDLE_TIMEOUT_ENV),
+                    value: ACP_DEFAULT_MCP_IDLE_TIMEOUT_SECS.to_string(),
+                });
+            }
+            if !attachment
+                .server
+                .env
+                .iter()
+                .any(|e| e.name == "MALLOC_ARENA_MAX")
+            {
+                attachment.server.env.push(AcpEnvVar {
+                    name: String::from("MALLOC_ARENA_MAX"),
+                    value: String::from("2"),
+                });
             }
             new_names.push(attachment.server.name.clone());
             let spec_val = serde_json::to_value(&attachment.server)
@@ -2544,7 +2718,11 @@ impl AcpClient {
                 )));
             }
         }
+        self.opened_session_count.fetch_add(1, Ordering::SeqCst);
         if !new_names.is_empty() {
+            let spawned_delta = u64::try_from(new_names.len()).unwrap_or(u64::MAX);
+            self.spawned_mcp_attachments
+                .fetch_add(spawned_delta, Ordering::SeqCst);
             let mut names_guard = lock_unpoisoned(&self.registered_mcp_names);
             for name in new_names {
                 names_guard.insert(name);
@@ -2654,6 +2832,7 @@ impl AcpClient {
             flag_regex: spec.flag_regex,
             session_tmp_dir,
             tmp_cleaned: AtomicBool::new(false),
+            session_mcp_guard,
             challenge_dir: effective_challenge_dir,
             extra_env: spec.extra_env,
             containers_conf_override: effective_containers_conf,
@@ -3041,6 +3220,7 @@ pub struct AcpSession {
     flag_regex: Option<Regex>,
     session_tmp_dir: PathBuf,
     tmp_cleaned: AtomicBool,
+    session_mcp_guard: Option<SessionMcpGuardFile>,
     challenge_dir: Option<PathBuf>,
     extra_env: BTreeMap<String, String>,
     containers_conf_override: Option<PathBuf>,
@@ -3326,6 +3506,7 @@ impl AcpSession {
 
     pub async fn close(&mut self) -> Result<(), AcpPoolError> {
         self.client.unregister_session(&self.session_id);
+        let _ = self.session_mcp_guard.take();
         self.cleanup_session_tmp_dir();
         if self.closed {
             return Ok(());
@@ -3747,6 +3928,7 @@ impl AcpSession {
 impl Drop for AcpSession {
     fn drop(&mut self) {
         self.client.unregister_session(&self.session_id);
+        let _ = self.session_mcp_guard.take();
         self.cleanup_session_tmp_dir();
         if !self.closed && self.client.is_alive() {
             self.closed = true;
@@ -3856,11 +4038,22 @@ impl AcpServerPool {
         guard.draining = still_draining;
 
         let max_mcp = self.config.max_registered_mcp_servers.max(1);
+        let max_mcp_u64 = u64::try_from(max_mcp).unwrap_or(u64::MAX);
+        let max_sessions = self.config.max_sessions_before_rotate.max(1);
+        let max_rss = self.config.max_tree_rss_bytes;
         let mut existing_live: Option<Arc<AcpClient>> = None;
         if let Some(existing) = guard.client.take() {
+            let rss_exceeded = max_rss > 0
+                && existing
+                    .process_tree_rss_bytes()
+                    .is_some_and(|rss| rss >= max_rss);
+            let should_rotate = existing.registered_mcp_count() >= max_mcp
+                || existing.spawned_mcp_count() >= max_mcp_u64
+                || existing.opened_session_count() >= max_sessions
+                || rss_exceeded;
             if !existing.is_alive() {
                 to_shutdown.push(existing);
-            } else if existing.registered_mcp_count() >= max_mcp {
+            } else if should_rotate {
                 if existing.active_session_count() == 0 {
                     to_shutdown.push(existing);
                 } else {
@@ -3911,6 +4104,48 @@ impl AcpServerPool {
     pub async fn open_session(&self, spec: AcpSessionSpec) -> Result<AcpSession, AcpPoolError> {
         let client = self.acquire_client().await?;
         client.open_session(spec).await
+    }
+
+    pub async fn active_session_count(&self) -> usize {
+        let guard = self.state.lock().await;
+        let current = guard
+            .client
+            .as_ref()
+            .map_or(0, |c| c.active_session_count());
+        let draining: usize = guard
+            .draining
+            .iter()
+            .map(|c| c.active_session_count())
+            .sum();
+        current.saturating_add(draining)
+    }
+
+    pub async fn shutdown_if_idle(&self) -> bool {
+        let mut to_shutdown: Vec<Arc<AcpClient>> = Vec::new();
+        {
+            let mut guard = self.state.lock().await;
+            let mut still_draining = Vec::new();
+            for client in std::mem::take(&mut guard.draining) {
+                if !client.is_alive() || client.active_session_count() == 0 {
+                    to_shutdown.push(client);
+                } else {
+                    still_draining.push(client);
+                }
+            }
+            guard.draining = still_draining;
+            if let Some(existing) = guard.client.take() {
+                if !existing.is_alive() || existing.active_session_count() == 0 {
+                    to_shutdown.push(existing);
+                } else {
+                    guard.client = Some(existing);
+                }
+            }
+        }
+        let shut_any = !to_shutdown.is_empty();
+        for client in to_shutdown {
+            client.shutdown_esrch_inner(false).await;
+        }
+        shut_any
     }
 
     pub async fn shutdown(&self) {
@@ -6399,6 +6634,220 @@ for raw in sys.stdin:
         assert_eq!(shared_tokens.load(Ordering::SeqCst), 240);
 
         let _ = sess.close().await;
+        pool.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_same_name_mcp_sessions_rotate_and_unlink_session_guard_on_close()
+    -> CtfResult<()> {
+        let dir = tempdir()?;
+        let ws = dir.path().join("ws");
+        let work = dir.path().join("worker");
+        let guard_log = dir.path().join("guard_paths.log");
+        std::fs::create_dir_all(&ws)?;
+        std::fs::create_dir_all(&work)?;
+
+        let mock_script = format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+
+guard_log = {guard_log:?}
+sess_seq = 0
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    req_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {{}}
+    if method == "initialize":
+        print(json.dumps({{"jsonrpc": "2.0", "id": req_id, "result": {{"protocolVersion": 1, "agentCapabilities": {{"sessionCapabilities": {{"close": {{}}}}}}}}}}), flush=True)
+    elif method == "session/new":
+        sess_seq += 1
+        for srv in params.get("mcpServers") or []:
+            env_map = {{e.get("name"): e.get("value") for e in srv.get("env") or []}}
+            gp = env_map.get("CTF_MCP_SESSION_GUARD_FILE", "")
+            it = env_map.get("CTF_MCP_IDLE_TIMEOUT_SECS", "")
+            with open(guard_log, "a", encoding="utf-8") as fh:
+                fh.write(f"{{gp}}|{{it}}\n")
+        print(json.dumps({{"jsonrpc": "2.0", "id": req_id, "result": {{"sessionId": f"same-{{sess_seq}}", "models": {{"currentModelId": "gemini-4-hydrogen-high"}}}}}}), flush=True)
+    elif method == "session/close":
+        print(json.dumps({{"jsonrpc": "2.0", "id": req_id, "result": {{}}}}), flush=True)
+"#,
+            guard_log = guard_log.to_string_lossy()
+        );
+        let mock_bin = write_executable_script(dir.path(), "mock_acp_same_mcp.py", &mock_script)?;
+        let pool = AcpServerPool::new(
+            AcpPoolConfig::new(mock_bin.to_string_lossy().into_owned(), &ws)
+                .with_max_registered_mcp_servers(2),
+        );
+
+        let cid = ChallengeId::from("same-chall-103");
+        let make_attach = || {
+            prepare_acp_mcp_server(&McpConfigContext {
+                ctf_binary: "/usr/local/bin/ctf",
+                workspace_dir: &ws,
+                challenge_id: &cid,
+                role: WorkerRole::Solver,
+                slot_index: Some(0),
+                actor: Some("slot_0"),
+                category: Some("web"),
+                token: Some("tok-same"),
+                hmac_secret: Some("sec-same"),
+            })
+        };
+
+        let mut s1 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                mcp_attachments: vec![make_attach()?],
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        let pid1 = s1.server_pid();
+        let g1_line = std::fs::read_to_string(&guard_log)?;
+        let (g1_path, g1_idle) = g1_line
+            .lines()
+            .next()
+            .and_then(|l| l.split_once('|'))
+            .ok_or_else(|| CtfError::internal("missing guard line 1"))?;
+        assert!(!g1_path.is_empty());
+        assert_eq!(g1_idle, ACP_DEFAULT_MCP_IDLE_TIMEOUT_SECS.to_string());
+        assert!(Path::new(g1_path).is_file());
+        let _ = s1.close().await;
+        assert!(!Path::new(g1_path).exists());
+
+        let mut s2 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                mcp_attachments: vec![make_attach()?],
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        assert_eq!(s2.server_pid(), pid1);
+        let _ = s2.close().await;
+
+        let mut s3 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                mcp_attachments: vec![make_attach()?],
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        assert_ne!(s3.server_pid(), pid1);
+        let _ = s3.close().await;
+        assert!(pool.shutdown_if_idle().await);
+        assert!(!pool.shutdown_if_idle().await);
+        let mut s4 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        assert_ne!(s4.server_pid(), pid1);
+        let _ = s4.close().await;
+        pool.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn max_sessions_before_rotate_and_proc_statm_rss_parser_work() -> CtfResult<()> {
+        assert_eq!(parse_proc_statm_rss_bytes("1000 250 100 1 0 50 0", 4_096), Some(1_024_000));
+        assert_eq!(parse_proc_statm_rss_bytes("bad", 4_096), None);
+        assert_eq!(
+            acp_rotate_tree_rss_limit_for_host(Some(16 * 1024 * 1024 * 1024)),
+            ACP_ROTATE_LAPTOP_TREE_RSS_BYTES
+        );
+        assert_eq!(
+            acp_rotate_tree_rss_limit_for_host(Some(64 * 1024 * 1024 * 1024)),
+            ACP_ROTATE_TREE_RSS_BYTES
+        );
+
+        let dir = tempdir()?;
+        let ws = dir.path().join("ws");
+        let work = dir.path().join("worker");
+        std::fs::create_dir_all(&ws)?;
+        std::fs::create_dir_all(&work)?;
+
+        let mock_script = r#"#!/usr/bin/env python3
+import json, sys
+
+sess_seq = 0
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    req_id = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"close": {}}}}}), flush=True)
+    elif method == "session/new":
+        sess_seq += 1
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": f"s-{sess_seq}", "models": {"currentModelId": "gemini-4-hydrogen-high"}}}), flush=True)
+    elif method == "session/close":
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {}}), flush=True)
+"#;
+        let mock_bin = write_executable_script(dir.path(), "mock_acp_sesscap.py", mock_script)?;
+        let pool = AcpServerPool::new(
+            AcpPoolConfig::new(mock_bin.to_string_lossy().into_owned(), &ws)
+                .with_max_sessions_before_rotate(2),
+        );
+
+        let mut s1 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        let pid1 = s1.server_pid();
+        let _ = s1.close().await;
+
+        let mut s2 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        assert_eq!(s2.server_pid(), pid1);
+        let _ = s2.close().await;
+
+        let mut s3 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        assert_ne!(s3.server_pid(), pid1);
+        let _ = s3.close().await;
+        assert!(pool.shutdown_if_idle().await);
+        assert!(!pool.shutdown_if_idle().await);
+        let mut s4 = pool
+            .open_session(AcpSessionSpec {
+                cwd: work.clone(),
+                model: String::from("gemini-4-hydrogen-high"),
+                ..AcpSessionSpec::default()
+            })
+            .await
+            .map_err(CtfError::from)?;
+        assert_ne!(s4.server_pid(), pid1);
+        let _ = s4.close().await;
         pool.shutdown().await;
         Ok(())
     }

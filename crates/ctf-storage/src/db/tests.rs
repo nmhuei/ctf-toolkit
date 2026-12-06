@@ -559,10 +559,10 @@ fn pragmas_read_only_open_change_guard_bulk_helpers_and_submit_scrubbing() -> Ct
         .connection()
         .query_row("PRAGMA journal_size_limit", [], |r| r.get(0))
         .map_err(map_db_err("pragma journal_size_limit"))?;
-    assert_eq!(cache_size, -16384);
-    assert_eq!(mmap_size, 67_108_864);
+    assert_eq!(cache_size, -2048);
+    assert_eq!(mmap_size, 8_388_608);
     assert_eq!(secure_delete, 1);
-    assert_eq!(journal_limit, 67_108_864);
+    assert_eq!(journal_limit, 16_777_216);
 
     let mut c1 = sample_challenge("b1", "Heap One", "pwn", "tcache attack");
     let c2 = sample_challenge("b2", "Crypto One", "crypto", "rsa lattice");

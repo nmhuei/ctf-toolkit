@@ -1111,6 +1111,20 @@ impl BotRunnerBackend for AgyBotRunner {
         self.launch_mode
     }
 
+    fn release_idle_acp_server(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let Some(ref pool) = self.acp_pool else {
+                return;
+            };
+            let parked_count = self.parked_scout_sessions.lock().await.len();
+            let active_count = pool.active_session_count().await;
+            if parked_count > 0 && active_count <= parked_count {
+                self.close_all_parked_scout_sessions().await;
+            }
+            let _ = pool.shutdown_if_idle().await;
+        })
+    }
+
     fn on_challenge_finished<'a>(
         &'a self,
         challenge_id: &'a ChallengeId,

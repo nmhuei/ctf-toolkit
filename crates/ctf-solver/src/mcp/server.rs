@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use chrono::Utc;
 use ctf_core::binary_cache::{
@@ -2618,16 +2619,41 @@ impl<B: McpBackend> McpServer<B> {
         serde_json::to_string(&resp).ok()
     }
 
-    pub async fn serve_stdio<R, W>(&self, mut reader: R, mut writer: W) -> CtfResult<()>
+    pub async fn serve_stdio<R, W>(&self, reader: R, writer: W) -> CtfResult<()>
+    where
+        R: AsyncBufRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        self.serve_stdio_with_idle_timeout(reader, writer, None)
+            .await
+    }
+
+    pub async fn serve_stdio_with_idle_timeout<R, W>(
+        &self,
+        mut reader: R,
+        mut writer: W,
+        idle_timeout: Option<Duration>,
+    ) -> CtfResult<()>
     where
         R: AsyncBufRead + Unpin,
         W: AsyncWrite + Unpin,
     {
         loop {
-            match read_bounded_stdio_line(&mut reader, MAX_MCP_STDIO_LINE_BYTES)
+            let line_read = match idle_timeout {
+                Some(dur) => match tokio::time::timeout(
+                    dur,
+                    read_bounded_stdio_line(&mut reader, MAX_MCP_STDIO_LINE_BYTES),
+                )
                 .await
-                .map_err(|e| CtfError::io("read MCP stdio line", e))?
-            {
+                {
+                    Ok(res) => res.map_err(|e| CtfError::io("read MCP stdio line", e))?,
+                    Err(_) => break,
+                },
+                None => read_bounded_stdio_line(&mut reader, MAX_MCP_STDIO_LINE_BYTES)
+                    .await
+                    .map_err(|e| CtfError::io("read MCP stdio line", e))?,
+            };
+            match line_read {
                 StdioLineRead::Eof => break,
                 StdioLineRead::TooLong => {
                     let resp = JsonRpcResponse::err(

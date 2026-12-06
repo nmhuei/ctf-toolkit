@@ -1420,6 +1420,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                             self.backend
                                                 .on_challenge_finished(&key.challenge_id)
                                                 .await;
+                                            if active_tasks.is_empty() {
+                                                self.backend.release_idle_acp_server().await;
+                                            }
                                             continue;
                                         }
                                         scheduler.mark_finished(&key, &run_id);

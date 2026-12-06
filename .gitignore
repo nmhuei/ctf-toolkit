@@ -74,6 +74,7 @@ test_workspace/
 *.cookies.txt
 core
 core.*
+!*.rs
 
 # Tool-generated artifacts at repo root (ctf rank/pull/archive chạy ở cwd=root)
 /RANKING.md

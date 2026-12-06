@@ -472,16 +472,41 @@ fn resolve_mcp_hmac_secret(canonical_ws: &Path) -> CtfResult<String> {
     )
 }
 
-async fn wait_for_mcp_lease_release(secret_path: Option<PathBuf>) {
-    let Some(path) = secret_path else {
+const MCP_DEFAULT_MANAGED_IDLE_TIMEOUT_SECS: u64 = 420;
+const MCP_MIN_IDLE_TIMEOUT_SECS: u64 = 15;
+const MCP_MAX_IDLE_TIMEOUT_SECS: u64 = 86_400;
+
+fn is_mcp_parent_orphaned() -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::parent_id() <= 1
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+async fn wait_for_mcp_lease_release(
+    secret_path: Option<PathBuf>,
+    session_guard_path: Option<PathBuf>,
+    watch_parent_orphan: bool,
+) {
+    if secret_path.is_none() && session_guard_path.is_none() && !watch_parent_orphan {
         std::future::pending::<()>().await;
         return;
-    };
-    let mut interval = tokio::time::interval(Duration::from_secs(5));
+    }
+    let mut interval = tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     interval.tick().await;
     loop {
-        if !path.exists() {
+        if secret_path.as_ref().is_some_and(|p| !p.exists()) {
+            break;
+        }
+        if session_guard_path.as_ref().is_some_and(|p| !p.exists()) {
+            break;
+        }
+        if watch_parent_orphan && is_mcp_parent_orphaned() {
             break;
         }
         interval.tick().await;
@@ -562,13 +587,31 @@ pub async fn handle_mcp(
         })
         .filter(|path| path.exists());
 
+    let session_guard_path = std::env::var("CTF_MCP_SESSION_GUARD_FILE")
+        .ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty());
+
+    let managed_by_bot = lease_secret_path.is_some() || session_guard_path.is_some();
+    let idle_timeout = std::env::var("CTF_MCP_IDLE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .map(|secs| {
+            Duration::from_secs(secs.clamp(MCP_MIN_IDLE_TIMEOUT_SECS, MCP_MAX_IDLE_TIMEOUT_SECS))
+        })
+        .or_else(|| {
+            managed_by_bot.then(|| Duration::from_secs(MCP_DEFAULT_MANAGED_IDLE_TIMEOUT_SECS))
+        });
+
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
     let stdout = tokio::io::stdout();
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Ok(ExitCode::Interrupted.as_i32()),
-        _ = wait_for_mcp_lease_release(lease_secret_path) => Ok(ExitCode::Ok.as_i32()),
-        res = server.serve_stdio(stdin, stdout) => {
+        _ = wait_for_mcp_lease_release(lease_secret_path, session_guard_path, managed_by_bot) => {
+            Ok(ExitCode::Ok.as_i32())
+        }
+        res = server.serve_stdio_with_idle_timeout(stdin, stdout, idle_timeout) => {
             res?;
             Ok(ExitCode::Ok.as_i32())
         }

@@ -19,24 +19,24 @@ pub(super) const FILE_PRAGMAS_SQL: &str = "
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
 PRAGMA temp_store = MEMORY;
-PRAGMA cache_size = -16384;
-PRAGMA mmap_size = 67108864;
+PRAGMA cache_size = -2048;
+PRAGMA mmap_size = 8388608;
 PRAGMA secure_delete = ON;
 PRAGMA wal_autocheckpoint = 2000;
-PRAGMA journal_size_limit = 67108864;
+PRAGMA journal_size_limit = 16777216;
 ";
 
 pub(super) const MEMORY_PRAGMAS_SQL: &str = "
 PRAGMA foreign_keys = ON;
 PRAGMA temp_store = MEMORY;
-PRAGMA cache_size = -8192;
+PRAGMA cache_size = -2048;
 PRAGMA secure_delete = ON;
 ";
 
 pub(super) const READ_ONLY_PRAGMAS_SQL: &str = "
 PRAGMA temp_store = MEMORY;
-PRAGMA cache_size = -16384;
-PRAGMA mmap_size = 67108864;
+PRAGMA cache_size = -2048;
+PRAGMA mmap_size = 8388608;
 PRAGMA query_only = ON;
 ";
 

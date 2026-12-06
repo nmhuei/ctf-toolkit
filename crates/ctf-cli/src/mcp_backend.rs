@@ -634,7 +634,11 @@ impl WorkspaceMcpBackend {
     fn with_db<T>(&self, op: impl FnOnce(&WorkspaceDb) -> CtfResult<T>) -> CtfResult<T> {
         let mut guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
         if guard.is_none() {
-            *guard = Some(WorkspaceDb::open(&self.workspace_dir)?);
+            let opened = WorkspaceDb::open(&self.workspace_dir)?;
+            let _ = opened
+                .connection()
+                .execute_batch("PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;");
+            *guard = Some(opened);
         }
         let Some(db) = guard.as_ref() else {
             return Err(CtfError::storage("failed to initialize workspace db handle"));

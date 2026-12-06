@@ -847,6 +847,27 @@ pub fn filter_target_challenges(
     category: Option<&str>,
 ) -> CtfResult<Vec<Challenge>> {
     if let Some(q) = challenge.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(single) = db.find_challenge(q) {
+            return Ok(vec![single]);
+        }
+        if q.contains(',') {
+            let parts: Vec<&str> = q
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect();
+            if parts.len() >= 2 {
+                let mut selected = Vec::with_capacity(parts.len());
+                let mut seen = std::collections::HashSet::with_capacity(parts.len());
+                for part in parts {
+                    let ch = db.find_challenge(part)?;
+                    if seen.insert(ch.id.clone()) {
+                        selected.push(ch);
+                    }
+                }
+                return Ok(selected);
+            }
+        }
         return Ok(vec![db.find_challenge(q)?]);
     }
     let cat_filter = category

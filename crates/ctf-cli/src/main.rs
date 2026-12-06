@@ -50,6 +50,7 @@ fn classify_runtime_tier(cli: &Cli) -> RuntimeTier {
             }
         }
         Some(Command::Mcp { .. }) => RuntimeTier::CurrentThread { shutdown_ms: 100 },
+        Some(Command::Bridge { .. }) => RuntimeTier::CurrentThread { shutdown_ms: 500 },
         Some(Command::Bot {
             action:
                 BotAction::Bus { .. }
@@ -58,7 +59,6 @@ fn classify_runtime_tier(cli: &Cli) -> RuntimeTier {
         }) => RuntimeTier::CurrentThread { shutdown_ms: 500 },
         Some(
             Command::Watch { .. }
-            | Command::Bridge { .. }
             | Command::Tui
             | Command::Bot {
                 action: BotAction::Run { .. },
@@ -140,12 +140,12 @@ fn main() -> std::process::ExitCode {
         RuntimeTier::MultiThread { shutdown_ms } => {
             let cpus = std::thread::available_parallelism()
                 .map(usize::from)
-                .unwrap_or(4)
-                .clamp(2, 8);
+                .unwrap_or(2)
+                .clamp(2, 4);
             let rt = match tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(cpus)
-                .max_blocking_threads(32)
-                .thread_keep_alive(Duration::from_secs(10))
+                .max_blocking_threads(16)
+                .thread_keep_alive(Duration::from_secs(5))
                 .thread_name("ctf-rt")
                 .enable_all()
                 .build()

@@ -654,6 +654,10 @@ pub trait BotRunnerBackend: Send + Sync {
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
+
+    fn release_idle_acp_server(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 pub(super) struct SlotOutcome {

@@ -2349,3 +2349,49 @@ async fn cli_remote_instance_and_immediate_submit_hooks_wire_platform_and_db() -
     );
     Ok(())
 }
+
+#[test]
+fn filter_target_challenges_supports_comma_separated_multi_targets_and_dedups() -> CtfResult<()> {
+    let dir = tempdir()?;
+    let db = ctf_storage::WorkspaceDb::open(dir.path())?;
+    let mk = |id: &str, name: &str, cat: &str| ctf_core::models::Challenge {
+        id: ChallengeId::new(id),
+        name: String::from(name),
+        category: String::from(cat),
+        canonical_category: String::from(cat),
+        points: 100,
+        solves_count: Some(1),
+        description: String::new(),
+        connection_info: None,
+        author: None,
+        tags: Vec::new(),
+        hints: Vec::new(),
+        files: Vec::new(),
+        solve_state: ctf_core::models::SolveState::Unsolved,
+        flag_state: ctf_core::models::FlagState::None,
+        container: None,
+        local_dir: None,
+        raw_json: None,
+    };
+    db.upsert_challenge(&mk("10", "Last_Voyage", "hardware"))?;
+    db.upsert_challenge(&mk("35", "Blinds", "mobile"))?;
+    db.upsert_challenge(&mk("36", "Chronos", "mobile"))?;
+    db.upsert_challenge(&mk("99", "Alpha, Beta", "misc"))?;
+
+    let multi = super::helpers::filter_target_challenges(
+        &db,
+        Some("Chronos, Blinds, Last_Voyage, Chronos"),
+        None,
+    )?;
+    let ids: Vec<&str> = multi.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["36", "35", "10"]);
+
+    let literal_comma =
+        super::helpers::filter_target_challenges(&db, Some("Alpha, Beta"), None)?;
+    assert_eq!(literal_comma.len(), 1);
+    assert_eq!(
+        literal_comma.first().map(|c| c.id.as_str()),
+        Some("99")
+    );
+    Ok(())
+}

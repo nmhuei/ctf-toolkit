@@ -379,6 +379,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             });
         }
         state.consecutive_warm_continuations = 0;
+        self.backend.release_idle_acp_server().await;
         append_scrubbed_live_log(
             &ctx.live_log_path,
             &format!(
@@ -608,6 +609,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             None => cooldown_secs.min(rem_wall),
         };
         if sleep_secs > 0 {
+            self.backend.release_idle_acp_server().await;
             append_scrubbed_live_log(
                 &ctx.live_log_path,
                 &format!(

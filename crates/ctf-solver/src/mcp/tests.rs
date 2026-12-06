@@ -703,6 +703,29 @@ async fn mcp_serve_stdio_rejects_overlong_frame_and_continues() -> CtfResult<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_serve_stdio_exits_cleanly_on_idle_timeout() -> CtfResult<()> {
+    let server = McpServer::new(
+        InMemoryMcpBackend::default(),
+        ScopedMcpClaims::worker("ws1", "c1", "r1", 100, 600),
+    );
+    let (_tx, rx) = tokio::io::duplex(128);
+    let mut out_buf: Vec<u8> = Vec::new();
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        server.serve_stdio_with_idle_timeout(
+            tokio::io::BufReader::new(rx),
+            &mut out_buf,
+            Some(std::time::Duration::from_millis(40)),
+        ),
+    )
+    .await
+    .map_err(|_| CtfError::internal("idle timeout did not fire"))?;
+    res?;
+    assert!(out_buf.is_empty());
+    Ok(())
+}
+
 #[test]
 fn bot_bus_state_handles_auto_scout_force_pivot_and_multi_slot_epochs() -> CtfResult<()> {
     let mut state = BotBusState::default();

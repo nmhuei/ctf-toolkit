@@ -105,6 +105,34 @@ impl AutoTriageEngine {
         &self.config
     }
 
+    fn inspect_entries_bounded(
+        &self,
+        entries: &[WalkEntry],
+        extracted_archives: &BTreeSet<String>,
+    ) -> Vec<FileTriageOutcome> {
+        let inspect_one = |entry: &WalkEntry| {
+            let already_extracted =
+                extracted_archives.contains(&entry.rel_path.to_ascii_lowercase());
+            self.inspect_file_entry(entry, already_extracted)
+        };
+        if entries.len() <= 4 {
+            return entries.iter().map(inspect_one).collect();
+        }
+        let workers = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(2)
+            .clamp(2, 4)
+            .min(entries.len());
+        match rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .thread_name(|idx| format!("ctf-triage-{idx}"))
+            .build()
+        {
+            Ok(pool) => pool.install(|| entries.par_iter().map(inspect_one).collect()),
+            Err(_) => entries.iter().map(inspect_one).collect(),
+        }
+    }
+
     pub fn triage_dir(
         &self,
         challenge_dir: &Path,
@@ -140,14 +168,8 @@ impl AutoTriageEngine {
         report.truncated = walk_truncated;
 
         let extracted_archives = extracted_archive_names_set(challenge_dir);
-        let outcomes: Vec<FileTriageOutcome> = entries
-            .par_iter()
-            .map(|entry| {
-                let already_extracted =
-                    extracted_archives.contains(&entry.rel_path.to_ascii_lowercase());
-                self.inspect_file_entry(entry, already_extracted)
-            })
-            .collect();
+        let outcomes: Vec<FileTriageOutcome> =
+            self.inspect_entries_bounded(&entries, &extracted_archives);
 
         let mut mime_set = BTreeSet::new();
         let mut signal_set = BTreeSet::new();
