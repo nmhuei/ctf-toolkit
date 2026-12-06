@@ -744,15 +744,15 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             {
                 continue;
             }
-            let resolved_task = disk_cand
-                .manifest
-                .as_ref()
-                .map(TaskManifest::to_escalate_task)
+            let resolved_task = state
+                .stage_ledger
+                .stage_by_id(&disk_cand.stage_id)
+                .map(|n| n.task.clone())
                 .or_else(|| {
-                    state
-                        .stage_ledger
-                        .stage_by_id(&disk_cand.stage_id)
-                        .map(|n| n.task.clone())
+                    disk_cand
+                        .manifest
+                        .as_ref()
+                        .map(TaskManifest::to_escalate_task)
                 });
             if let Some(task) = resolved_task {
                 pending_stage_checks.push((
@@ -1080,8 +1080,11 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .active_stage_id()
             .map(str::to_owned)
             .or_else(|| state.stage_ledger.active_stage_id.clone());
-        if stage_plan_created || !newly_verified_witnesses.is_empty() {
-            let stage_progress_now = state.stage_progress_snapshot();
+        let stage_progress_now = state.stage_progress_snapshot();
+        if stage_plan_created
+            || !newly_verified_witnesses.is_empty()
+            || stage_progress_now.is_some()
+        {
             ctx.status_writer.update_and_flush(false, |snap| {
                 snap.stage_progress = stage_progress_now;
             });

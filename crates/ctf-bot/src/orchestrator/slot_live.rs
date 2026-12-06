@@ -1248,6 +1248,17 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                             &state.stage_ledger.witnesses,
                                         );
                                         let _ = state.fsm.clear_probation_on_stage_witness();
+                                        if state.stage_ledger.all_verified()
+                                            && let Some(ref plan) = state.stage_ledger.plan
+                                        {
+                                            state.stage_ledger.active_stage_id = None;
+                                            state.fsm.set_stage_phase(StagePhase::Integrate {
+                                                verified_stages: state
+                                                    .stage_ledger
+                                                    .active_plan_verified_count(),
+                                                total_stages: plan.stages.len(),
+                                            });
+                                        }
                                         let _ = state.stage_ledger.save(&state.slot_paths.dir);
                                         let _ = state.checkpoint.save(&state.slot_paths.checkpoint_json);
                                         let stage_progress_now = state.stage_progress_snapshot();
@@ -1348,8 +1359,23 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                             &state.stage_ledger.witnesses,
                                         );
                                         let _ = state.fsm.clear_probation_on_stage_witness();
+                                        if state.stage_ledger.all_verified()
+                                            && let Some(ref plan) = state.stage_ledger.plan
+                                        {
+                                            state.stage_ledger.active_stage_id = None;
+                                            state.fsm.set_stage_phase(StagePhase::Integrate {
+                                                verified_stages: state
+                                                    .stage_ledger
+                                                    .active_plan_verified_count(),
+                                                total_stages: plan.stages.len(),
+                                            });
+                                        }
                                         let _ = state.stage_ledger.save(&state.slot_paths.dir);
                                         let _ = state.checkpoint.save(&state.slot_paths.checkpoint_json);
+                                        let stage_progress_now = state.stage_progress_snapshot();
+                                        ctx.status_writer.update_and_flush(false, |snap| {
+                                            snap.stage_progress = stage_progress_now;
+                                        });
                                         if from_sibling
                                             && state.fsm.stage_phase().active_stage_id()
                                                 == Some(verified_stage_id.as_str())
@@ -1672,8 +1698,23 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                         &state.stage_ledger.witnesses,
                                     );
                                     let _ = state.fsm.clear_probation_on_stage_witness();
+                                    if state.stage_ledger.all_verified()
+                                        && let Some(ref plan) = state.stage_ledger.plan
+                                    {
+                                        state.stage_ledger.active_stage_id = None;
+                                        state.fsm.set_stage_phase(StagePhase::Integrate {
+                                            verified_stages: state
+                                                .stage_ledger
+                                                .active_plan_verified_count(),
+                                            total_stages: plan.stages.len(),
+                                        });
+                                    }
                                     let _ = state.stage_ledger.save(&state.slot_paths.dir);
                                     let _ = state.checkpoint.save(&state.slot_paths.checkpoint_json);
+                                    let stage_progress_now = state.stage_progress_snapshot();
+                                    ctx.status_writer.update_and_flush(false, |snap| {
+                                        snap.stage_progress = stage_progress_now;
+                                    });
                                 }
                             }
                             _ => {}
