@@ -275,6 +275,18 @@ pub enum ColorArg {
     Never,
 }
 
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChallengePathKind {
+    #[default]
+    Challenge,
+    Attachments,
+    Solver,
+    Worker,
+    Log,
+    Writeup,
+    State,
+}
+
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LangArg {
     En,
@@ -661,6 +673,26 @@ pub enum Command {
         unsolved: bool,
     },
 
+    #[command(about = "Inspect a single challenge's metadata, directory paths, files, and bot status")]
+    Info {
+        #[arg(help = "Challenge ID, slug, or name")]
+        challenge: String,
+    },
+
+    #[command(about = "Print the canonical filesystem path for a challenge, solver, worker, or log")]
+    Path {
+        #[arg(help = "Challenge ID, slug, or name")]
+        challenge: String,
+
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = ChallengePathKind::Challenge,
+            help = "Which path to print (challenge, attachments, solver, worker, log, writeup, state)"
+        )]
+        kind: ChallengePathKind,
+    },
+
     #[command(about = "Submit a flag to the remote CTF platform")]
     Submit {
         #[arg(help = "Challenge ID, slug, or name")]
@@ -844,6 +876,8 @@ impl Command {
             Self::Doctor { .. } => "doctor",
             Self::Pull { .. } => "pull",
             Self::Status { .. } => "status",
+            Self::Info { .. } => "info",
+            Self::Path { .. } => "path",
             Self::Submit { .. } => "submit",
             Self::Hoard { .. } => "hoard",
             Self::Watch { .. } => "watch",
@@ -906,6 +940,15 @@ impl fmt::Debug for Command {
                 .debug_struct("Status")
                 .field("category", category)
                 .field("unsolved", unsolved)
+                .finish(),
+            Self::Info { challenge } => f
+                .debug_struct("Info")
+                .field("challenge", challenge)
+                .finish(),
+            Self::Path { challenge, kind } => f
+                .debug_struct("Path")
+                .field("challenge", challenge)
+                .field("kind", kind)
                 .finish(),
             Self::Submit {
                 challenge,
@@ -1444,6 +1487,22 @@ mod tests {
                     ..
                 }
             }) if opencode_models.len() == 2
+        ));
+        let info_cmd = Cli::try_parse_from(["ctf", "-w", "/ws", "info", "X3Renderer"])
+            .map_err(|e| e.to_string())?;
+        assert!(matches!(
+            info_cmd.command,
+            Some(Command::Info { ref challenge }) if challenge == "X3Renderer"
+        ));
+        let path_cmd =
+            Cli::try_parse_from(["ctf", "-w", "/ws", "path", "X3Renderer", "--kind", "solver"])
+                .map_err(|e| e.to_string())?;
+        assert!(matches!(
+            path_cmd.command,
+            Some(Command::Path {
+                ref challenge,
+                kind: ChallengePathKind::Solver,
+            }) if challenge == "X3Renderer"
         ));
         Ok(())
     }

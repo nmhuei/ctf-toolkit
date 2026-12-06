@@ -1,11 +1,14 @@
 use crate::args::GlobalOpts;
+use crate::bot::helpers::resolve_challenge_dir;
 use crate::boundary::race_with_cancel;
 use crate::commands::{require_workspace, validate_action};
 use crate::i18n::{MsgKey, tr};
 use crate::output::{OutputFormat, OutputSink};
+use ctf_bot::models::BotWorkspaceLayout;
+use ctf_bot::orchestrator::{ChallengeBotState, WorkerStatusSnapshot};
 use ctf_core::config::AppConfig;
 use ctf_core::error::{CtfError, CtfResult, ExitCode};
-use ctf_core::models::{Challenge, ChallengeId, TriageReport};
+use ctf_core::models::{Challenge, ChallengeId, SolveState, TriageReport};
 use ctf_core::sanitize::validate_contained_rel_path;
 use ctf_download::triage::AutoTriageEngine;
 use ctf_ops::repo::git::{
@@ -17,7 +20,9 @@ use ctf_ops::repo::storage::{
     ExportOptions, archive_workspace, export_workspace, resolve_workspace_under_base, scan_usage,
     scan_workspace_usage, soft_delete_workspace,
 };
-use ctf_storage::atomic::{AtomicFile, MODE_PUBLIC, SyncPolicy};
+use ctf_storage::atomic::{
+    AtomicFile, MODE_DIR_PUBLIC, MODE_EXEC, MODE_PUBLIC, SyncPolicy, ensure_dir_mode,
+};
 use ctf_storage::db::WorkspaceDb;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -377,6 +382,76 @@ pub fn resolve_contained_clean_workspace(root_dir: &Path, target_name: &str) -> 
     Ok(target_path)
 }
 
+fn looks_like_template_solver(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() < 240 {
+        return true;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    text.contains("NotImplementedError") || text.contains("# TODO:")
+}
+
+pub(crate) fn sync_verified_solvers_to_challenge_dirs(ws: &Path) -> usize {
+    const MAX_PROMOTE_BYTES: u64 = 1_048_576;
+    let Ok(db) = WorkspaceDb::open(ws) else {
+        return 0;
+    };
+    let Ok(challenges) = db.list_challenges() else {
+        return 0;
+    };
+    let layout = BotWorkspaceLayout::new(ws);
+    let mut synced = 0usize;
+    for ch in challenges {
+        let wp = layout.worker_paths_for_id(&ch.id);
+        let worker_solved = std::fs::read_to_string(&wp.status_json)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<WorkerStatusSnapshot>(&raw).ok())
+            .is_some_and(|snap| matches!(snap.state, ChallengeBotState::Solved { .. }));
+        let is_solved = matches!(
+            ch.solve_state,
+            SolveState::SolvedByMe | SolveState::SolvedByTeam
+        ) || worker_solved;
+        if !is_solved {
+            continue;
+        }
+        let challenge_dir = resolve_challenge_dir(ws, &ch);
+        if challenge_dir == ws {
+            continue;
+        }
+        let solver_dir = challenge_dir.join("solver");
+        let target = solver_dir.join("solve.py");
+        let needs_promote = match std::fs::read(&target) {
+            Ok(existing) => looks_like_template_solver(&existing),
+            Err(_) => true,
+        };
+        if !needs_promote {
+            continue;
+        }
+        let mut candidate_bytes: Option<Vec<u8>> = None;
+        for slot_idx in 0..4usize {
+            let src = wp.slot_dir(slot_idx).join("solve.py");
+            let Ok(meta) = std::fs::symlink_metadata(&src) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_PROMOTE_BYTES {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&src)
+                && !looks_like_template_solver(&bytes)
+            {
+                candidate_bytes = Some(bytes);
+                break;
+            }
+        }
+        if let Some(bytes) = candidate_bytes
+            && ensure_dir_mode(&solver_dir, MODE_DIR_PUBLIC).is_ok()
+            && AtomicFile::write_atomic(&target, &bytes, MODE_EXEC).is_ok()
+        {
+            synced = synced.saturating_add(1);
+        }
+    }
+    synced
+}
+
 pub fn handle_storage(
     action: String,
     target: Option<String>,
@@ -458,6 +533,7 @@ pub fn handle_storage(
         }
         "archive" => {
             let ws = require_workspace(global, config)?;
+            let _ = sync_verified_solvers_to_challenge_dirs(&ws);
             let outcome = archive_workspace(&ws, output_path.as_deref(), &[])?;
             match sink.format() {
                 OutputFormat::Json => {
@@ -492,6 +568,7 @@ pub fn handle_storage(
         }
         "export" => {
             let ws = require_workspace(global, config)?;
+            let _ = sync_verified_solvers_to_challenge_dirs(&ws);
             let db_flag_format = WorkspaceDb::open(&ws)
                 .ok()
                 .and_then(|d| d.get_meta("flag_format").ok().flatten())
@@ -616,6 +693,9 @@ pub async fn handle_git(
     validate_action(&action, &["init", "status", "checkpoint", "sync", "finish"])?;
     let act = action.trim().to_ascii_lowercase();
     let ws = require_workspace(global, config)?;
+    if matches!(act.as_str(), "init" | "checkpoint" | "sync" | "finish") {
+        let _ = sync_verified_solvers_to_challenge_dirs(&ws);
+    }
     let runner = GitCliRunner::new(GitCliPolicy::default());
     let lang = sink.lang();
 

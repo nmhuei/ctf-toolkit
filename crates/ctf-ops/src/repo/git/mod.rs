@@ -35,6 +35,7 @@ pub const DEFAULT_GITIGNORE: &str = concat!(
     "**/.ctf/cache/\n",
     "**/.ctf-bot/\n",
     "**/.agents/\n",
+    "/tmp/\n",
     "**/.ctf_extracted.json\n",
     "**/.ctf_tmp_extract_*/\n",
     "cookie.txt\n",

@@ -1,4 +1,7 @@
-use crate::args::GlobalOpts;
+use crate::args::{ChallengePathKind, GlobalOpts};
+use crate::bot::helpers::{collect_literal_files, resolve_challenge_dir};
+use ctf_bot::models::BotWorkspaceLayout;
+use ctf_bot::orchestrator::WorkerStatusSnapshot;
 use crate::boundary::{is_broken_pipe, race_with_cancel};
 use crate::commands::{require_workspace, validate_action, validate_http_url};
 use crate::i18n::{MsgKey, tr};
@@ -497,6 +500,379 @@ pub fn handle_status(
                 report.hoarded
             ))
             .map_err(|e| CtfError::io("write info", e))?;
+        }
+    }
+    Ok(ExitCode::Ok.as_i32())
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ChallengePathsBundle {
+    challenge_dir: String,
+    challenge_dir_exists: bool,
+    attachments_dir: String,
+    attachments_dir_exists: bool,
+    solver_path: String,
+    solver_exists: bool,
+    worker_dir: String,
+    worker_exists: bool,
+    live_log_path: String,
+    live_log_exists: bool,
+    writeup_path: String,
+    writeup_exists: bool,
+    state_notebook_path: String,
+    state_notebook_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ChallengeBotBrief {
+    state: String,
+    active_model: String,
+    attempt: u32,
+    tokens_used: u64,
+    stages_verified: usize,
+    stages_total: usize,
+    stage_phase: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ChallengeInfoReport {
+    id: String,
+    name: String,
+    category: String,
+    canonical_category: String,
+    points: u32,
+    solves: Option<u32>,
+    solve_state: String,
+    flag_state: String,
+    connection_info: Option<String>,
+    endpoint: Option<String>,
+    paths: ChallengePathsBundle,
+    files: Vec<String>,
+    bot: Option<ChallengeBotBrief>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ChallengePathReport {
+    id: String,
+    name: String,
+    kind: String,
+    path: String,
+    exists: bool,
+}
+
+fn build_challenge_paths(ws: &Path, ch: &Challenge) -> ChallengePathsBundle {
+    let challenge_dir = resolve_challenge_dir(ws, ch);
+    let attachments_candidate = challenge_dir.join("challenge");
+    let attachments_dir = if attachments_candidate.is_dir() {
+        attachments_candidate
+    } else {
+        challenge_dir.clone()
+    };
+    let layout = BotWorkspaceLayout::new(ws);
+    let wp = layout.worker_paths_for_id(&ch.id);
+    let canonical_solver = challenge_dir.join("solver").join("solve.py");
+    let slot0_solver = wp.slot_dir(0).join("solve.py");
+    let solver_path = if canonical_solver.is_file() {
+        canonical_solver
+    } else if slot0_solver.is_file() {
+        slot0_solver
+    } else {
+        canonical_solver
+    };
+    let live_log_path = layout.live_log_path(&ch.id);
+    let writeup_path = challenge_dir.join("writeup").join("README.md");
+    let state_notebook_path = wp.slot_dir(0).join("scratch").join("STATE.md");
+    ChallengePathsBundle {
+        challenge_dir_exists: challenge_dir.exists(),
+        challenge_dir: challenge_dir.display().to_string(),
+        attachments_dir_exists: attachments_dir.exists(),
+        attachments_dir: attachments_dir.display().to_string(),
+        solver_exists: solver_path.is_file(),
+        solver_path: solver_path.display().to_string(),
+        worker_exists: wp.dir.exists(),
+        worker_dir: wp.dir.display().to_string(),
+        live_log_exists: live_log_path.is_file(),
+        live_log_path: live_log_path.display().to_string(),
+        writeup_exists: writeup_path.is_file(),
+        writeup_path: writeup_path.display().to_string(),
+        state_notebook_exists: state_notebook_path.is_file(),
+        state_notebook_path: state_notebook_path.display().to_string(),
+    }
+}
+
+pub fn handle_info(
+    query: &str,
+    global: &GlobalOpts,
+    config: &AppConfig,
+    sink: &mut OutputSink,
+) -> CtfResult<i32> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err(CtfError::validation("challenge", "challenge cannot be empty"));
+    }
+    let ws = require_workspace(global, config)?;
+    let db = WorkspaceDb::open(&ws)?;
+    let ch = db.find_challenge(trimmed)?;
+    let paths = build_challenge_paths(&ws, &ch);
+    let challenge_dir = resolve_challenge_dir(&ws, &ch);
+    let files = collect_literal_files(&challenge_dir);
+    let layout = BotWorkspaceLayout::new(&ws);
+    let wp = layout.worker_paths_for_id(&ch.id);
+    let bot = std::fs::read_to_string(&wp.status_json)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<WorkerStatusSnapshot>(&raw).ok())
+        .map(|snap| {
+            let (sv, st, sp) = snap
+                .stage_progress
+                .as_ref()
+                .map(|p| {
+                    (
+                        p.stages_verified,
+                        p.stages_total,
+                        p.stage_phase
+                            .clone()
+                            .unwrap_or_else(|| String::from("-")),
+                    )
+                })
+                .unwrap_or_else(|| (0, 0, String::from("-")));
+            ChallengeBotBrief {
+                state: snap.state.label().to_owned(),
+                active_model: snap.active_model,
+                attempt: snap.attempt,
+                tokens_used: snap.tokens_used,
+                stages_verified: sv,
+                stages_total: st,
+                stage_phase: sp,
+            }
+        });
+    let endpoint = ch
+        .container
+        .as_ref()
+        .and_then(|c| c.endpoint.clone())
+        .filter(|s| !s.trim().is_empty());
+    let report = ChallengeInfoReport {
+        id: ch.id.as_str().to_owned(),
+        name: ch.name.clone(),
+        category: ch.category.clone(),
+        canonical_category: ch.canonical_category.clone(),
+        points: ch.points,
+        solves: ch.solves_count,
+        solve_state: format_solve_state(ch.solve_state).to_owned(),
+        flag_state: format_flag_state(ch.flag_state).to_owned(),
+        connection_info: ch.connection_info.clone(),
+        endpoint,
+        paths,
+        files,
+        bot,
+    };
+
+    match sink.format() {
+        OutputFormat::Json => {
+            sink.emit_json("info", &report)
+                .map_err(|e| CtfError::io("write json", e))?;
+        }
+        OutputFormat::Ndjson => {
+            sink.emit_ndjson_item(&report)
+                .map_err(|e| CtfError::io("write ndjson", e))?;
+        }
+        OutputFormat::Plain => {
+            let pairs = [
+                ("id", report.id.as_str()),
+                ("name", report.name.as_str()),
+                ("category", report.category.as_str()),
+                ("state", report.solve_state.as_str()),
+                ("flag", report.flag_state.as_str()),
+                ("challenge_dir", report.paths.challenge_dir.as_str()),
+                ("attachments_dir", report.paths.attachments_dir.as_str()),
+                ("solver_path", report.paths.solver_path.as_str()),
+                ("worker_dir", report.paths.worker_dir.as_str()),
+                ("live_log_path", report.paths.live_log_path.as_str()),
+                ("writeup_path", report.paths.writeup_path.as_str()),
+                ("state_notebook_path", report.paths.state_notebook_path.as_str()),
+            ];
+            for (k, v) in pairs {
+                if !sink
+                    .emit_plain_row(&[k, v])
+                    .map_err(|e| CtfError::io("write plain", e))?
+                {
+                    break;
+                }
+            }
+        }
+        OutputFormat::Human => {
+            sink.emit_header("info", &report.name)
+                .map_err(|e| CtfError::io("write header", e))?;
+            let mark = |exists: bool| if exists { "✔" } else { "·" };
+            let mut rows: Vec<Vec<String>> = vec![
+                vec![
+                    String::from("ID / Category"),
+                    format!("{} ({})", report.id, report.category),
+                ],
+                vec![
+                    String::from("Points / Solves"),
+                    format!(
+                        "{} pts · {} solves",
+                        report.points,
+                        report
+                            .solves
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| String::from("-"))
+                    ),
+                ],
+                vec![
+                    String::from("State / Flag"),
+                    format!("{} · {}", report.solve_state, report.flag_state),
+                ],
+                vec![
+                    String::from("Challenge Dir"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.challenge_dir_exists),
+                        report.paths.challenge_dir
+                    ),
+                ],
+                vec![
+                    String::from("Attachments Dir"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.attachments_dir_exists),
+                        report.paths.attachments_dir
+                    ),
+                ],
+                vec![
+                    String::from("Solver Script"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.solver_exists),
+                        report.paths.solver_path
+                    ),
+                ],
+                vec![
+                    String::from("Worker Dir"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.worker_exists),
+                        report.paths.worker_dir
+                    ),
+                ],
+                vec![
+                    String::from("Live Log"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.live_log_exists),
+                        report.paths.live_log_path
+                    ),
+                ],
+                vec![
+                    String::from("STATE Notebook"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.state_notebook_exists),
+                        report.paths.state_notebook_path
+                    ),
+                ],
+                vec![
+                    String::from("Writeup"),
+                    format!(
+                        "{} {}",
+                        mark(report.paths.writeup_exists),
+                        report.paths.writeup_path
+                    ),
+                ],
+            ];
+            if let Some(ref conn) = report.connection_info {
+                rows.push(vec![String::from("Connection"), conn.clone()]);
+            }
+            if let Some(ref ep) = report.endpoint {
+                rows.push(vec![String::from("Instance"), ep.clone()]);
+            }
+            if let Some(ref b) = report.bot {
+                rows.push(vec![
+                    String::from("Bot Status"),
+                    format!(
+                        "{} · att={} · {} · {} tok · stages {}/{} ({})",
+                        b.state,
+                        b.attempt,
+                        b.active_model,
+                        b.tokens_used,
+                        b.stages_verified,
+                        b.stages_total,
+                        b.stage_phase
+                    ),
+                ]);
+            }
+            if !report.files.is_empty() {
+                let preview: Vec<&str> = report.files.iter().take(10).map(String::as_str).collect();
+                let suffix = if report.files.len() > 10 {
+                    format!(" (+{} more)", report.files.len().saturating_sub(10))
+                } else {
+                    String::new()
+                };
+                rows.push(vec![
+                    format!("Files ({})", report.files.len()),
+                    format!("{}{suffix}", preview.join(", ")),
+                ]);
+            }
+            sink.emit_table(&["Field", "Value"], &rows)
+                .map_err(|e| CtfError::io("write info table", e))?;
+        }
+    }
+    Ok(ExitCode::Ok.as_i32())
+}
+
+pub fn handle_path(
+    query: &str,
+    kind: ChallengePathKind,
+    global: &GlobalOpts,
+    config: &AppConfig,
+    sink: &mut OutputSink,
+) -> CtfResult<i32> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err(CtfError::validation("challenge", "challenge cannot be empty"));
+    }
+    let ws = require_workspace(global, config)?;
+    let db = WorkspaceDb::open(&ws)?;
+    let ch = db.find_challenge(trimmed)?;
+    let bundle = build_challenge_paths(&ws, &ch);
+    let (kind_label, path, exists) = match kind {
+        ChallengePathKind::Challenge => {
+            ("challenge", bundle.challenge_dir, bundle.challenge_dir_exists)
+        }
+        ChallengePathKind::Attachments => (
+            "attachments",
+            bundle.attachments_dir,
+            bundle.attachments_dir_exists,
+        ),
+        ChallengePathKind::Solver => ("solver", bundle.solver_path, bundle.solver_exists),
+        ChallengePathKind::Worker => ("worker", bundle.worker_dir, bundle.worker_exists),
+        ChallengePathKind::Log => ("log", bundle.live_log_path, bundle.live_log_exists),
+        ChallengePathKind::Writeup => ("writeup", bundle.writeup_path, bundle.writeup_exists),
+        ChallengePathKind::State => (
+            "state",
+            bundle.state_notebook_path,
+            bundle.state_notebook_exists,
+        ),
+    };
+    let report = ChallengePathReport {
+        id: ch.id.as_str().to_owned(),
+        name: ch.name,
+        kind: kind_label.to_owned(),
+        path,
+        exists,
+    };
+    match sink.format() {
+        OutputFormat::Json => {
+            sink.emit_json("path", &report)
+                .map_err(|e| CtfError::io("write json", e))?;
+        }
+        OutputFormat::Ndjson => {
+            sink.emit_ndjson_item(&report)
+                .map_err(|e| CtfError::io("write ndjson", e))?;
+        }
+        OutputFormat::Plain | OutputFormat::Human => {
+            sink.emit_plain_row(&[report.path.as_str()])
+                .map_err(|e| CtfError::io("write path", e))?;
         }
     }
     Ok(ExitCode::Ok.as_i32())
@@ -1458,6 +1834,63 @@ mod tests {
         assert_eq!(derive_contest_slug_from_host("ctfd.io"), "ctfd");
         assert_eq!(derive_contest_slug_from_host("127.0.0.1"), "127.0.0.1");
         assert_eq!(derive_contest_slug_from_host("localhost"), "localhost");
+        Ok(())
+    }
+
+    #[test]
+    fn wave28_info_path_and_solver_sync_work() -> CtfResult<()> {
+        let dir = tempdir().map_err(|e| CtfError::io("tempdir", e))?;
+        let ws = dir.path();
+        let db = WorkspaceDb::open(ws)?;
+        let chall_rel = "web/X3Renderer";
+        let chall_dir = ws.join(chall_rel);
+        std::fs::create_dir_all(chall_dir.join("challenge"))
+            .map_err(|e| CtfError::io("mkdir challenge", e))?;
+        std::fs::create_dir_all(chall_dir.join("solver"))
+            .map_err(|e| CtfError::io("mkdir solver", e))?;
+        std::fs::write(chall_dir.join("challenge/app.js"), b"console.log(1);")
+            .map_err(|e| CtfError::io("write app", e))?;
+        std::fs::write(
+            chall_dir.join("solver/solve.py"),
+            b"raise NotImplementedError('template')\n",
+        )
+        .map_err(|e| CtfError::io("write template solver", e))?;
+
+        let ch = Challenge {
+            id: ctf_core::models::ChallengeId::from("102"),
+            name: String::from("X3Renderer"),
+            category: String::from("web"),
+            canonical_category: String::from("web"),
+            points: 300,
+            solves_count: Some(8),
+            solve_state: SolveState::SolvedByMe,
+            flag_state: FlagState::SubmittedCorrect,
+            local_dir: Some(String::from(chall_rel)),
+            ..Challenge::default()
+        };
+        db.upsert_challenge(&ch)?;
+
+        let layout = BotWorkspaceLayout::new(ws);
+        let wp = layout.worker_paths_for_id(&ch.id);
+        let slot0 = wp.slot_dir(0);
+        std::fs::create_dir_all(&slot0).map_err(|e| CtfError::io("mkdir slot0", e))?;
+        let real_solver = format!(
+            "import sys\n{}\nprint('done')\n",
+            "x = 1\n".repeat(60)
+        );
+        std::fs::write(slot0.join("solve.py"), real_solver.as_bytes())
+            .map_err(|e| CtfError::io("write slot0 solver", e))?;
+
+        let synced = crate::commands::repo::sync_verified_solvers_to_challenge_dirs(ws);
+        assert_eq!(synced, 1);
+        let promoted = std::fs::read_to_string(chall_dir.join("solver/solve.py"))
+            .map_err(|e| CtfError::io("read promoted solver", e))?;
+        assert!(promoted.contains("print('done')"));
+
+        let bundle = build_challenge_paths(ws, &ch);
+        assert!(bundle.challenge_dir_exists);
+        assert!(bundle.solver_exists);
+        assert!(bundle.solver_path.ends_with("web/X3Renderer/solver/solve.py"));
         Ok(())
     }
 }

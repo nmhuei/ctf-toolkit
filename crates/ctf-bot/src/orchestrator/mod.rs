@@ -1376,7 +1376,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                             .entry(key.challenge_id.clone())
                                             .or_insert(0);
                                         *count = count.saturating_add(1);
-                                        if *count <= MAX_COOLDOWN_REQUEUES
+                                        if (self.config.budgets.until_solved
+                                            || *count <= MAX_COOLDOWN_REQUEUES)
                                             && let Some(work_item) = item_map.get_mut(&key)
                                         {
                                             let old_verified =

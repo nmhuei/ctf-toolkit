@@ -167,6 +167,10 @@ pub fn dispatch_sync_command(
         Command::Status { category, unsolved } => {
             contest::handle_status(category, unsolved, global, config, sink)
         }
+        Command::Info { challenge } => contest::handle_info(&challenge, global, config, sink),
+        Command::Path { challenge, kind } => {
+            contest::handle_path(&challenge, kind, global, config, sink)
+        }
         Command::Hoard {
             challenge,
             flag,

@@ -1748,11 +1748,59 @@ impl VerifierGate {
                 if reaped {
                     reap_guard.mark_reaped();
                 }
-                stdout_task.abort();
-                stderr_task.abort();
-                Err(CtfError::verifier(
-                    "solver execution timed out in verifier sandbox",
-                ))
+                let partial_stdout = match tokio::time::timeout(
+                    Duration::from_millis(500),
+                    &mut stdout_task,
+                )
+                .await
+                {
+                    Ok(Ok(Ok(bytes))) => bytes,
+                    _ => {
+                        stdout_task.abort();
+                        Vec::new()
+                    }
+                };
+                let partial_stderr = match tokio::time::timeout(
+                    Duration::from_millis(500),
+                    &mut stderr_task,
+                )
+                .await
+                {
+                    Ok(Ok(Ok(bytes))) => bytes,
+                    _ => {
+                        stderr_task.abort();
+                        Vec::new()
+                    }
+                };
+                let tail_snippet = |raw: &[u8]| -> String {
+                    let s = String::from_utf8_lossy(raw);
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        return String::new();
+                    }
+                    let chars: Vec<char> = trimmed.chars().collect();
+                    let start = chars.len().saturating_sub(360);
+                    chars
+                        .get(start..)
+                        .unwrap_or_default()
+                        .iter()
+                        .collect::<String>()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                let out_tail = tail_snippet(&partial_stdout);
+                let err_tail = tail_snippet(&partial_stderr);
+                let mut msg = format!(
+                    "solver execution timed out after {effective_timeout_secs}s in verifier sandbox"
+                );
+                if !out_tail.is_empty() {
+                    msg.push_str(&format!(" | stdout_tail={out_tail}"));
+                }
+                if !err_tail.is_empty() {
+                    msg.push_str(&format!(" | stderr_tail={err_tail}"));
+                }
+                Err(CtfError::verifier(msg))
             }
         };
         drop(reap_guard);
@@ -2190,7 +2238,7 @@ impl VerifierGate {
                                 && stderr_suggests_cli_arg_or_connect_failure(&run.stderr))
                                 || has_explicit_remote_hint)
                     }
-                    Err(_) => true,
+                    Err(err) => !err.to_string().contains("timed out"),
                 };
                 if should_retry_cli {
                     let retry_args =
@@ -2655,7 +2703,7 @@ impl VerifierGate {
                                     && (stderr_suggests_cli_arg_or_connect_failure(&run.stderr)
                                         || has_explicit_remote_hint)
                             }
-                            Err(_) => true,
+                            Err(err) => !err.to_string().contains("timed out"),
                         };
                         if should_retry_canary_cli {
                             let retry_args = build_cli_retry_args(&audit.cli_arg_hints, &env);

@@ -285,10 +285,14 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .wall_deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .as_secs();
-        if !self.config.opencode_fallback || state.opencode_fallback_tried || rem_wall < 30 {
+        let now_unix_i64 = Utc::now().timestamp();
+        let handoff_cooling = state
+            .opencode_handoff_cooldown_until_unix
+            .is_some_and(|until| until > now_unix_i64);
+        if !self.config.opencode_fallback || handoff_cooling || rem_wall < 30 {
             return false;
         }
-        let now_unix_u64 = u64::try_from(Utc::now().timestamp().max(0)).unwrap_or(0);
+        let now_unix_u64 = u64::try_from(now_unix_i64.max(0)).unwrap_or(0);
         let oc_ladder = if self.config.opencode_models.is_empty() {
             rank_opencode_ladder_for_category_with_spread(
                 Some(&ctx.profile.category),
@@ -309,7 +313,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .next()
             .unwrap_or_else(|| String::from("opencode/deepseek-v4.1-flash-free#max"));
         let prev_model = state.active_model.clone();
-        state.opencode_fallback_tried = true;
+        state.opencode_handoff_cooldown_until_unix = Some(now_unix_i64.saturating_add(120));
         state.use_opencode_fallback = true;
         state.prefer_agy_override = false;
         state.resume_session_id = None;
@@ -466,6 +470,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 let prev_model = state.active_model.clone();
                 state.use_opencode_fallback = false;
                 state.prefer_agy_override = true;
+                state.opencode_handoff_cooldown_until_unix =
+                    Some(Utc::now().timestamp().saturating_add(90));
                 state.active_model = healthy_agy.clone();
                 state.resume_session_id = None;
                 state.pending_surgical_repair = false;
@@ -2555,6 +2561,12 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                         });
                         return None;
                     }
+                    if self
+                        .try_handoff_to_opencode(item, ctx, state, "transient_api_exhausted")
+                        .await
+                    {
+                        return None;
+                    }
                     let retry_at = self
                         .earliest_breaker_retry_after_with_ladder(
                             &state.active_model,
@@ -2591,11 +2603,12 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             }
             AgyTurnOutcome::Interrupted { detail } => {
                 state.pending_surgical_repair = false;
+                let warm_cap: u32 = if self.config.budgets.until_solved { 6 } else { 4 };
                 if matches!(effective_loop_verdict, LoopVerdict::TurnCapReached { .. })
                     && !outer_replan_triggered
                     && turn.tool_calls_done >= 5
                     && state.resume_session_id.is_some()
-                    && state.consecutive_warm_continuations < 2
+                    && state.consecutive_warm_continuations < warm_cap
                 {
                     state.consecutive_warm_continuations =
                         state.consecutive_warm_continuations.saturating_add(1);
@@ -2606,8 +2619,11 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     append_scrubbed_live_log(
                         &ctx.live_log_path,
                         &format!(
-                            "slot_{} warm_continuation_after_turn_cap streak={}/2 model={}",
-                            ctx.slot_index, state.consecutive_warm_continuations, state.active_model
+                            "slot_{} warm_continuation_after_turn_cap streak={}/{} model={}",
+                            ctx.slot_index,
+                            state.consecutive_warm_continuations,
+                            warm_cap,
+                            state.active_model
                         ),
                         ctx.compiled_flag_regex.as_ref(),
                         None,
@@ -2751,11 +2767,12 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             }
             AgyTurnOutcome::TimedOut { detail } => {
                 state.pending_surgical_repair = false;
+                let warm_cap: u32 = if self.config.budgets.until_solved { 6 } else { 4 };
                 let timeout_is_clean_warm_candidate = turn.tool_calls_done >= 5
                     && !matches!(effective_loop_verdict, LoopVerdict::HardPivot { .. })
                     && !outer_replan_triggered
                     && state.resume_session_id.is_some()
-                    && state.consecutive_warm_continuations < 2
+                    && state.consecutive_warm_continuations < warm_cap
                     && (self.config.budgets.until_solved
                         || state.timeout_retries_used < MAX_TIMEOUT_RETRIES_PER_SLOT);
                 if timeout_is_clean_warm_candidate && newly_verified_witnesses.is_empty() {
@@ -2769,16 +2786,17 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     append_scrubbed_live_log(
                         &ctx.live_log_path,
                         &format!(
-                            "slot_{} warm_continuation_after_timeout streak={}/2 model={}",
-                            ctx.slot_index, state.consecutive_warm_continuations, state.active_model
+                            "slot_{} warm_continuation_after_timeout streak={}/{} model={}",
+                            ctx.slot_index,
+                            state.consecutive_warm_continuations,
+                            warm_cap,
+                            state.active_model
                         ),
                         ctx.compiled_flag_regex.as_ref(),
                         None,
                     );
                     return None;
                 }
-                state.resume_session_id = None;
-                state.consecutive_warm_continuations = 0;
                 if !newly_verified_witnesses.is_empty()
                     && state.stage_ledger.stage_transitions < MAX_STAGE_TRANSITIONS
                 {
@@ -2788,20 +2806,24 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     state.fsm.reset_for_stage_advance();
                     state.transient_switches_in_attempt = 0;
                     state.quota_switches_in_attempt = 0;
+                    state.consecutive_warm_continuations = 0;
                     append_scrubbed_live_log(
                         &ctx.live_log_path,
                         &format!(
-                            "slot_{} timeout_advanced_with_witness count={} phase={} keeping_model={}",
+                            "slot_{} timeout_advanced_with_witness count={} phase={} keeping_model={} warm={}",
                             ctx.slot_index,
                             newly_verified_witnesses.len(),
                             state.fsm.stage_phase().as_label(),
-                            state.active_model
+                            state.active_model,
+                            state.resume_session_id.is_some()
                         ),
                         ctx.compiled_flag_regex.as_ref(),
                         None,
                     );
                     return None;
                 }
+                state.resume_session_id = None;
+                state.consecutive_warm_continuations = 0;
                 state
                     .accum
                     .set_failure_reason(&detail, ctx.compiled_flag_regex.as_ref());

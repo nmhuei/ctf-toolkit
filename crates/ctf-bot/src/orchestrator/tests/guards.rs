@@ -1060,8 +1060,9 @@ fn verifier_timeout_budget_and_diagnostics_are_category_aware() {
     assert_eq!(compute_verifier_timeout_secs("crypto", 120, true), 300);
     assert_eq!(compute_verifier_timeout_secs("crypto", 600, true), 600);
     assert_eq!(compute_verifier_timeout_secs("reverse", 600, false), 300);
-    assert_eq!(compute_verifier_timeout_secs("forensics", 600, false), 180);
-    assert_eq!(compute_verifier_timeout_secs("pwn", 600, true), 300);
+    assert_eq!(compute_verifier_timeout_secs("forensics", 600, false), 420);
+    assert_eq!(compute_verifier_timeout_secs("pwn", 120, true), 300);
+    assert_eq!(compute_verifier_timeout_secs("pwn", 600, true), 600);
     assert_eq!(compute_verifier_timeout_secs("web", 90, false), 90);
 
     let crypto_diag = format_verifier_timeout_diag("crypto", "stage_3:Timeout");

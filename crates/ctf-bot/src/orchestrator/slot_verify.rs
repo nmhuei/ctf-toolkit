@@ -2026,8 +2026,6 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                             && has_session
                         {
                             state.pending_surgical_repair = true;
-                            state.surgical_repair_turns_used =
-                                state.surgical_repair_turns_used.saturating_add(1);
                         }
 
                         append_scrubbed_live_log(

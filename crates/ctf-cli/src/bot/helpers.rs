@@ -917,7 +917,22 @@ pub fn collect_literal_files(challenge_dir: &Path) -> Vec<String> {
             if meta.is_dir() {
                 if matches!(
                     fname.as_str(),
-                    "solver" | "writeup" | ".ctf" | ".ctf-bot" | ".git" | "__pycache__"
+                    "solver"
+                        | "writeup"
+                        | ".ctf"
+                        | ".ctf-bot"
+                        | ".git"
+                        | "__pycache__"
+                        | "node_modules"
+                        | ".next"
+                        | ".nuxt"
+                        | "dist"
+                        | "build"
+                        | "vendor"
+                        | ".venv"
+                        | "venv"
+                        | "target"
+                        | "coverage"
                 ) {
                     continue;
                 }

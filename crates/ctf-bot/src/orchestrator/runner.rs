@@ -55,7 +55,7 @@ use crate::planner::{
     build_task_decomposer_prompt, extract_json_object_from_text, finalize_decomposed_plan,
     materialize_and_persist_formalizer_output, parse_formalizer_value, resolve_formalizer_model,
     run_ai_planner_or_fallback_detailed, run_stage_formalizer_detailed,
-    run_task_decomposer_detailed, sanitize_hints, task_decomposer_json_schema,
+    run_task_decomposer_detailed, sanitize_hints, task_decomposer_json_schema_for_request,
 };
 use crate::strategy::CategoryStrategyRegistry;
 use crate::stream::{AgyTurnOutcome, AgyTurnTracker, AgyUsage, ToolReceipt};
@@ -1857,7 +1857,9 @@ impl BotRunnerBackend for AgyBotRunner {
                 let logs_dir = req.worker_dir.join("logs");
                 let _ = ensure_dir_mode(&logs_dir, MODE_DIR_PRIVATE);
                 let mut prompt = build_task_decomposer_prompt(req);
-                if let Ok(schema_json) = serde_json::to_string(&task_decomposer_json_schema()) {
+                if let Ok(schema_json) =
+                    serde_json::to_string(&task_decomposer_json_schema_for_request(req))
+                {
                     prompt.push_str(
                         "\n\nRespond with ONLY a single raw JSON object (no markdown fences, no prose) conforming strictly to this JSON schema:\n",
                     );
@@ -1955,7 +1957,9 @@ impl BotRunnerBackend for AgyBotRunner {
             {
                 let _ = ensure_dir_mode(&req.worker_dir, MODE_DIR_PRIVATE);
                 let mut prompt = build_task_decomposer_prompt(req);
-                if let Ok(schema_json) = serde_json::to_string(&task_decomposer_json_schema()) {
+                if let Ok(schema_json) =
+                    serde_json::to_string(&task_decomposer_json_schema_for_request(req))
+                {
                     prompt.push_str(
                         "\n\nRespond with ONLY a single raw JSON object (no markdown fences, no prose) conforming strictly to this JSON schema:\n",
                     );

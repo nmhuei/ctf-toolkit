@@ -584,6 +584,7 @@ pub fn render_verified_exports_brief(exports_json_path: &str, inline_preview: &s
 pub struct DynamicTurnTail {
     pub local_env_section: Option<String>,
     pub verified_exports_brief: Option<String>,
+    pub state_notebook_section: Option<String>,
     pub peer_delta: Option<String>,
     pub last_verifier_feedback: Option<String>,
 }
@@ -596,6 +597,11 @@ impl DynamicTurnTail {
             .is_none_or(str::is_empty)
             && self
                 .verified_exports_brief
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            && self
+                .state_notebook_section
                 .as_deref()
                 .map(str::trim)
                 .is_none_or(str::is_empty)
@@ -671,6 +677,15 @@ fn append_dynamic_turn_tail_for_tier(
             "## Verified Stage Exports",
             exports_brief,
             MAX_VERIFIED_EXPORTS_PREVIEW_CHARS.saturating_add(400),
+            sanitize_rephrase,
+        );
+    }
+    if let Some(state_nb) = tail.state_notebook_section.as_deref() {
+        append_dynamic_section(
+            task_md,
+            "## Working State Notebook (`scratch/STATE.md`)",
+            state_nb,
+            3_200,
             sanitize_rephrase,
         );
     }
@@ -1151,8 +1166,12 @@ impl TaskPlanner {
                 if !rendered.contains("$TMPDIR") {
                     rendered.push_str(
                         "\n\n## Temp & Scratch Hygiene\n\
-                         - Use `$TMPDIR` or `./scratch/` for temporary files; never write large temporary files to `/tmp`.\n\
-                         - Maintain `scratch/STATE.md` with confirmed addresses, protocol/physics parameters, and ruled-out hypotheses so resets and escalations preserve verified state (never read `scratch/` inside `solve.py`).\n",
+                         - Use `$TMPDIR` or `./scratch/` for temporary files; never write large temporary files to `/tmp`.\n",
+                    );
+                }
+                if !rendered.contains("scratch/STATE.md") {
+                    rendered.push_str(
+                        "\n- Maintain `scratch/STATE.md` with confirmed addresses, protocol/physics parameters, and ruled-out hypotheses so resets and escalations preserve verified state (never read `scratch/` inside `solve.py`).\n",
                     );
                 }
                 if let Some(playbook) = req

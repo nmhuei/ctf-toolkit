@@ -401,11 +401,21 @@ fn merge_pool_status(pools: &mut HashMap<QuotaPool, PoolQuotaStatus>, incoming: 
     if let Some(existing) = pools.get_mut(&incoming.pool) {
         let incoming_tighter = incoming.remaining_pct < existing.remaining_pct;
         existing.remaining_pct = existing.remaining_pct.min(incoming.remaining_pct);
-        if (existing.reset_at_unix.is_none() || incoming_tighter)
-            && incoming.reset_at_unix.is_some()
-        {
-            existing.reset_at_unix = incoming.reset_at_unix;
-            existing.reset_in_secs = incoming.reset_in_secs;
+        if let Some(inc_reset) = incoming.reset_at_unix {
+            let prefer_incoming_reset = match existing.reset_at_unix {
+                None => true,
+                Some(ex_reset) => {
+                    if incoming_tighter {
+                        inc_reset <= ex_reset.saturating_add(21_600)
+                    } else {
+                        inc_reset < ex_reset
+                    }
+                }
+            };
+            if prefer_incoming_reset {
+                existing.reset_at_unix = Some(inc_reset);
+                existing.reset_in_secs = incoming.reset_in_secs;
+            }
         }
     } else {
         pools.insert(incoming.pool, incoming);

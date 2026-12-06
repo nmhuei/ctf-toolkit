@@ -466,7 +466,7 @@ pub(super) struct SlotState {
     pub(super) digest_entries: Vec<DigestEntry>,
     pub(super) instance_endpoint_id: Option<TargetEndpointIdentity>,
     pub(super) use_opencode_fallback: bool,
-    pub(super) opencode_fallback_tried: bool,
+    pub(super) opencode_handoff_cooldown_until_unix: Option<i64>,
     pub(super) prefer_agy_override: bool,
     pub(super) resumed_from_checkpoint: bool,
     pub(super) self_emitted_seqs: HashSet<u64>,
@@ -926,8 +926,13 @@ pub(super) fn compute_verifier_timeout_secs(
         };
         target_secs.clamp(30, cap)
     } else {
-        let cap = if until_solved { 300 } else { 180 };
-        rec_secs.clamp(30, cap)
+        let cap = if until_solved { 600 } else { 420 };
+        let target_secs = if until_solved {
+            rec_secs.max(300)
+        } else {
+            rec_secs
+        };
+        target_secs.clamp(30, cap)
     }
 }
 
@@ -1950,7 +1955,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             digest_entries: Vec::new(),
             instance_endpoint_id: endpoint_id,
             use_opencode_fallback: false,
-            opencode_fallback_tried: false,
+            opencode_handoff_cooldown_until_unix: None,
             prefer_agy_override: false,
             resumed_from_checkpoint,
             self_emitted_seqs: HashSet::new(),
@@ -2515,9 +2520,10 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             );
             let exports_rel = "stages/verified_exports.json";
             let exports_path = state.slot_paths.dir.join(exports_rel);
-            let mut verified_exports_brief =
+            let verified_exports_brief =
                 read_regular_text_bounded(&exports_path, MAX_VERIFIED_EXPORTS_READ_BYTES)
                     .map(|raw| render_verified_exports_brief(exports_rel, &raw));
+            let mut state_notebook_section: Option<String> = None;
             if matches!(state.rephrase_tier, SafeRephraseTier::None) {
                 let state_nb_path = state.slot_paths.dir.join("scratch").join("STATE.md");
                 if let Some(raw_nb) = read_regular_text_bounded(&state_nb_path, 6 * 1024) {
@@ -2529,20 +2535,17 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     if !scrubbed_nb.is_empty()
                         && !text_mentions_dead_host(&scrubbed_nb, &state.dead_hosts)
                     {
-                        let capped_nb: String = scrubbed_nb.chars().take(4_800).collect();
-                        let nb_section = format!(
+                        let capped_nb: String = scrubbed_nb.chars().take(3_200).collect();
+                        state_notebook_section = Some(format!(
                             "## Working State Notebook (`scratch/STATE.md`)\n{capped_nb}\n"
-                        );
-                        verified_exports_brief = Some(match verified_exports_brief {
-                            Some(existing) => format!("{existing}\n{nb_section}"),
-                            None => nb_section,
-                        });
+                        ));
                     }
                 }
             }
             let dynamic_tail = DynamicTurnTail {
                 local_env_section,
                 verified_exports_brief,
+                state_notebook_section,
                 peer_delta: peer_delta_for_tail,
                 last_verifier_feedback: state.last_verifier_feedback.clone(),
             };

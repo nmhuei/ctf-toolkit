@@ -1782,6 +1782,7 @@ fn surgical_repair_local_env_exports_brief_and_dynamic_tail_keep_prefix_stable()
     let tail = DynamicTurnTail {
         local_env_section: Some(local_env),
         verified_exports_brief: Some(exports_brief),
+        state_notebook_section: None,
         peer_delta: Some(String::from("- peer confirmed ret gadget at 0x40101a")),
         last_verifier_feedback: Some(String::from("reject_reason=missing_flag_pattern")),
     };
@@ -1898,5 +1899,28 @@ fn remote_and_tier1_prompts_omit_aggressive_exploit_tool_names() -> CtfResult<()
             "Tier-1 prompt must omit `{omitted}` from Installed local tools"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn wave28_state_notebook_renders_on_attempt1_and_is_not_truncated_by_exports() -> CtfResult<()> {
+    let planner = TaskPlanner::new(ProfileRegistry::load_embedded()?);
+    let mut req = sample_request("web");
+    let exports_big = "e".repeat(1_200);
+    let notebook_body = format!("CONFIRMED_MARKER_START\n{}\nCONFIRMED_MARKER_END", "k=1\n".repeat(450));
+    let tail = DynamicTurnTail {
+        local_env_section: None,
+        verified_exports_brief: Some(exports_big),
+        state_notebook_section: Some(notebook_body),
+        peer_delta: None,
+        last_verifier_feedback: None,
+    };
+    let planned = planner.render_template_with_context(&req, None, Some(&tail))?;
+    assert!(planned.task_md.contains("scratch/STATE.md"));
+    assert!(planned.task_md.contains("CONFIRMED_MARKER_START"));
+    assert!(planned.task_md.contains("CONFIRMED_MARKER_END"));
+    req.attempt = 1;
+    let attempt1 = planner.render_template(&req)?;
+    assert!(attempt1.task_md.contains("Maintain `scratch/STATE.md`"));
     Ok(())
 }
