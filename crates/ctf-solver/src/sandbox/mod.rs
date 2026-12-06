@@ -238,10 +238,17 @@ pub fn build_sanitized_env_with_policy(
         "BLIS_NUM_THREADS",
         "NUMEXPR_NUM_THREADS",
         "VECLIB_MAXIMUM_THREADS",
+        "NUMBA_NUM_THREADS",
     ] {
         if out.get(thread_var).is_none_or(|v| v.trim().is_empty()) {
             out.insert(String::from(thread_var), thread_cap.clone());
         }
+    }
+    if out.get("NUMBA_CACHE_DIR").is_none_or(|v| v.trim().is_empty()) {
+        out.insert(
+            String::from("NUMBA_CACHE_DIR"),
+            String::from("/tmp/.cache/numba"),
+        );
     }
     if let Some(user_base) = detect_python_user_base_from_env(source_env) {
         out.insert(

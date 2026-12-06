@@ -791,6 +791,8 @@ impl VerifierSandbox {
                         String::from("--dir"),
                         String::from("/tmp/.cache"),
                         String::from("--dir"),
+                        String::from("/tmp/.cache/numba"),
+                        String::from("--dir"),
                         String::from("/tmp/.config"),
                         String::from("--dir"),
                         String::from("/tmp/.sage"),
@@ -835,6 +837,10 @@ impl VerifierSandbox {
                 extra_env.insert(String::from("TEMP"), String::from("/tmp"));
                 extra_env.insert(String::from("TMP"), String::from("/tmp"));
                 extra_env.insert(String::from("XDG_CACHE_HOME"), String::from("/tmp/.cache"));
+                extra_env.insert(
+                    String::from("NUMBA_CACHE_DIR"),
+                    String::from("/tmp/.cache/numba"),
+                );
                 extra_env.insert(String::from("XDG_CONFIG_HOME"), String::from("/tmp/.config"));
                 extra_env.insert(String::from("DOT_SAGE"), String::from("/tmp/.sage"));
 
@@ -922,7 +928,14 @@ impl VerifierSandbox {
                     "sage",
                     "flatter",
                     "fplll",
+                    "ecm",
                     "gp",
+                    "rg",
+                    "yq",
+                    "ruff",
+                    "pngcheck",
+                    "zbarimg",
+                    "oleid",
                     "forge",
                     "cast",
                     "anvil",

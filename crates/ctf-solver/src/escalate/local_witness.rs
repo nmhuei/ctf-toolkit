@@ -766,15 +766,15 @@ fn parse_witness_spec_value(spec_val: &Value) -> CtfResult<ParsedWitnessSpec> {
         .ok_or_else(|| {
             CtfError::validation(
                 "spec.runner",
-                "missing runner (`python3`, `node`, or `sage`)",
+                "missing runner (`python3`, `node`, `sage`, `gp`, or `sage_python`)",
             )
         })?
         .trim();
-    if !matches!(runner_raw, "python3" | "node" | "sage") {
+    if !matches!(runner_raw, "python3" | "node" | "sage" | "gp" | "sage_python") {
         return Err(CtfError::validation(
             "spec.runner",
             format!(
-                "disallowed runner `{runner_raw}`; only `python3`, `node`, and `sage` are permitted"
+                "disallowed runner `{runner_raw}`; only `python3`, `node`, `sage`, `gp`, and `sage_python` are permitted"
             ),
         ));
     }
@@ -1770,6 +1770,29 @@ pub(super) fn verify_local_command_witness_pure(
     ))
 }
 
+fn resolve_sage_python_program() -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let sage_cand = dir.join("sage");
+        if !sage_cand.is_file() {
+            continue;
+        }
+        let resolved = fs::canonicalize(&sage_cand).unwrap_or(sage_cand);
+        let Some(sage_dir) = resolved.parent() else {
+            continue;
+        };
+        for cand_dir in [sage_dir.to_path_buf(), sage_dir.join("bin")] {
+            for py_name in ["python3", "python"] {
+                let py_path = cand_dir.join(py_name);
+                if py_path.is_file() {
+                    return Some(py_path);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn parse_witness_stdout_json(stdout_text: &str) -> Result<Value, serde_json::Error> {
     match serde_json::from_str::<Value>(stdout_text) {
         Ok(v) => Ok(v),
@@ -1925,7 +1948,18 @@ fn verify_local_command_witness_in_workspace(
         );
     }
 
-    let mut cmd_args = Vec::with_capacity(spec.args.len().saturating_add(1));
+    let resolved_program: String = if spec.runner == "sage_python" {
+        resolve_sage_python_program()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| String::from("python3"))
+    } else {
+        spec.runner.clone()
+    };
+    let mut cmd_args = Vec::with_capacity(spec.args.len().saturating_add(3));
+    if spec.runner == "gp" {
+        cmd_args.push(String::from("-q"));
+        cmd_args.push(String::from("-f"));
+    }
     cmd_args.push(harness_abs.to_string_lossy().into_owned());
     cmd_args.extend(spec.args.iter().cloned());
     let run = run_sandboxed_process(&SandboxRunConfig {
@@ -1933,7 +1967,7 @@ fn verify_local_command_witness_in_workspace(
         extra_ro_dirs: &extra_ro_dirs,
         extra_ro_files: &extra_ro_files,
         external_script: &harness_abs,
-        program: &spec.runner,
+        program: &resolved_program,
         args: &cmd_args,
         stdin_bytes: spec.stdin_bytes.as_deref(),
         extra_env: &extra_env,

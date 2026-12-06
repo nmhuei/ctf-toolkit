@@ -767,6 +767,7 @@ fn sage_symlink_probing_and_crypto_dockerfile_sha256_crc32_and_gp_hint_work() ->
     let tools = ToolchainInventory {
         binaries: bins,
         python_modules: py_mods,
+        ..ToolchainInventory::default()
     };
     let ch = make_challenge("crc1", "CrcXor", "crypto", "Invert CRC32 xor oracle");
     let files = vec![String::from("Dockerfile"), String::from("server.py")];
@@ -812,7 +813,7 @@ fn sage_symlink_probing_and_crypto_dockerfile_sha256_crc32_and_gp_hint_work() ->
         lat_pre
             .static_facts
             .iter()
-            .any(|f| f.contains("gp -s 1G") && f.contains("parisizemax"))
+            .any(|f| f.contains("gp -q -f -s 1G") && f.contains("parisizemax"))
     );
     assert!(
         lat_pre

@@ -8,6 +8,7 @@ pub mod launcher;
 pub mod models;
 pub mod opencode;
 pub mod orchestrator;
+pub mod pipeline;
 pub mod planner;
 pub mod problem;
 pub mod profiles;
@@ -76,6 +77,10 @@ pub use opencode::{
     OpenCodeTurnConfig, OpenCodeTurnOutput, detect_agy_binary, detect_opencode_binary,
     effective_opencode_ladder, parse_opencode_ndjson_line, rank_opencode_ladder,
     resolve_opencode_binary, run_opencode_turn_with_rotation,
+};
+pub use pipeline::{
+    Stage0Finding, Stage0Report, inject_stage0_into_pre_analysis, persist_stage0_artifacts,
+    run_stage0_pipeline,
 };
 pub use orchestrator::{
     AgyBotOrchestrator, AgyBotRunner, BotRunnerBackend, BotStateSnapshot, BoxFuture,

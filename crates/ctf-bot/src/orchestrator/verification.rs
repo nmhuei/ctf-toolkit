@@ -1500,11 +1500,34 @@ fn is_cheat_file_name(path_str: &str) -> bool {
 }
 
 fn snapshot_priority_bucket(rel: &str, size_bytes: u64) -> u8 {
+    let norm_low = rel.replace('\\', "/").to_ascii_lowercase();
+    if norm_low
+        .split('/')
+        .any(|seg| matches!(seg, "node_modules" | ".next" | ".nuxt" | "vendor" | ".venv" | "venv" | "dist" | "build" | "target" | "__pycache__"))
+    {
+        return 4;
+    }
     let lower_name = Path::new(rel)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if matches!(
+        lower_name.as_str(),
+        "package-lock.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "cargo.lock"
+            | "poetry.lock"
+            | "composer.lock"
+            | "gemfile.lock"
+    ) || lower_name.ends_with(".min.js")
+        || lower_name.ends_with(".min.css")
+        || lower_name.ends_with(".bundle.js")
+        || lower_name.ends_with(".map")
+    {
+        return 4;
+    }
     let ext = Path::new(rel)
         .extension()
         .and_then(|s| s.to_str())
@@ -1522,8 +1545,10 @@ fn snapshot_priority_bucket(rel: &str, size_bytes: u64) -> u8 {
             | "go"
             | "js"
             | "mjs"
+            | "cjs"
             | "ts"
             | "tsx"
+            | "jsx"
             | "sol"
             | "rb"
             | "php"
@@ -1531,6 +1556,15 @@ fn snapshot_priority_bucket(rel: &str, size_bytes: u64) -> u8 {
             | "sh"
             | "sql"
             | "html"
+            | "ejs"
+            | "pug"
+            | "hbs"
+            | "jinja"
+            | "jinja2"
+            | "conf"
+            | "cfg"
+            | "ini"
+            | "dbc"
             | "toml"
             | "yaml"
             | "yml"
@@ -1539,7 +1573,15 @@ fn snapshot_priority_bucket(rel: &str, size_bytes: u64) -> u8 {
             | "txt"
     ) || matches!(
         lower_name.as_str(),
-        "dockerfile" | "makefile" | "docker-compose.yml" | "docker-compose.yaml"
+        "dockerfile"
+            | "makefile"
+            | "docker-compose.yml"
+            | "docker-compose.yaml"
+            | "compose.yml"
+            | "compose.yaml"
+            | "nginx.conf"
+            | "caddyfile"
+            | "haproxy.cfg"
     );
     let is_archive = is_snapshot_archive_path(rel);
     if is_source_ext && size_bytes <= 32 * 1024 {
@@ -1669,7 +1711,11 @@ pub(super) fn build_workspace_snapshot(
             continue;
         }
         let size = meta.len();
-        ranked.push((snapshot_priority_bucket(rel, size), size, rel.as_str(), path));
+        let bucket = snapshot_priority_bucket(rel, size);
+        if bucket >= 4 {
+            continue;
+        }
+        ranked.push((bucket, size, rel.as_str(), path));
     }
     ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)));
 

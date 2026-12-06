@@ -13,9 +13,22 @@ use super::{
 
 const FORENSICS_BINS: &[&str] = &[
     "python3",
+    "rg",
     "file",
     "strings",
     "tshark",
+    "pngcheck",
+    "zbarimg",
+    "oleid",
+    "olevba",
+    "yara",
+    "pdfid",
+    "mutool",
+    "ffprobe",
+    "identify",
+    "zipinfo",
+    "fsstat",
+    "tsk_recover",
     "binwalk",
     "exiftool",
     "steghide",
@@ -57,6 +70,11 @@ const FORENSICS_PY: &[&str] = &[
     "mutagen",
     "soundfile",
     "qrcode",
+    "python-registry",
+    "olefile",
+    "zstandard",
+    "python-magic",
+    "pypng",
 ];
 
 struct ForensicsRegexes {
@@ -236,7 +254,16 @@ impl CategoryStrategy for ForensicsStrategy {
             || lower.contains("keystroke")
             || lower.contains("scancode")
             || lower.contains("leftover capture data")
-            || forensic_kind_matches(&["usb_hid", "usbhid", "hid"]);
+            || forensic_kind_matches(&[
+                "usb_hid",
+                "usbhid",
+                "hid",
+                "usb_linux",
+                "usb_pcap",
+                "usb_linux_mmapped",
+                "linktype=189",
+                "linktype=220",
+            ]);
         let has_windows_artifacts = ext_matches(&[
             ".evtx", ".hiv", ".pf", ".lnk", ".reg", ".mft", ".usnjrnl",
         ]) || lower.contains("ntuser.dat")
@@ -356,14 +383,33 @@ impl CategoryStrategy for ForensicsStrategy {
                 }
             }
             for f in &triage.forensics {
-                if !f.warnings.is_empty() {
-                    push_unique(
-                        &mut static_facts,
+                if !f.warnings.is_empty() || !f.details.is_empty() {
+                    let detail_preview: String = f
+                        .details
+                        .iter()
+                        .take(5)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let warn_preview: String = f
+                        .warnings
+                        .iter()
+                        .take(2)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let summary = if warn_preview.is_empty() {
                         format!(
-                            "Forensic artifact `{}` ({}) has triage warnings: inspect headers/truncation boundaries in Python before assuming clean parsing.",
-                            f.path, f.kind
-                        ),
-                    );
+                            "Forensic triage `{}` ({}): {}",
+                            f.path, f.kind, detail_preview
+                        )
+                    } else {
+                        format!(
+                            "Forensic triage `{}` ({}): {} | warnings: {}",
+                            f.path, f.kind, detail_preview, warn_preview
+                        )
+                    };
+                    push_unique(&mut static_facts, summary);
                 }
             }
         }
@@ -387,38 +433,43 @@ impl CategoryStrategy for ForensicsStrategy {
         }
         push_unique(
             &mut complexity_checks,
-            String::from("Batch all header/signature/metadata checks into ONE compact Python pass; never dump raw binary blobs to stdout."),
+            String::from(
+                "Fast Stage-0 tool discipline: prefer `tshark -n -T fields -z io,phs` over `-V`/scapy, `pngcheck -v` (accept exit code 2 for CRC/trailer warnings) + `zbarimg -q` over binwalk v2/cv2, `sqlite3 \"file:<db>?mode=ro&immutable=1\"` + WAL/freelist scan over `.dump`, and `rg -n --max-columns 200` over Python regex; never dump raw binary blobs to stdout.",
+            ),
         );
 
-        let recommended_tracks = if has_pcap {
-            vec![
-                String::from("Track A (Protocol Hierarchy & Flow Reassembly): summarize protocols (`tshark`/`scapy`), reassemble TCP/HTTP/DNS/USB-HID/ICMP streams cleanly, and verify stream continuity via `span_reassembly` (`stream_reassembly`)."),
-                String::from("Track B (Payload Carving & Keylog Decryption): extract transferred objects, TLS keylogs, DNS/ICMP exfil labels, or USB keystroke scancodes in one bounded Python pass."),
-                String::from("Track C (Out-of-Order & Timing Forensics): inspect retransmits, TCP seq gaps, covert timing/TTL fields, and layered encodings."),
-                String::from("Track D (Direct-From-Artifact Solver): ensure solve.py reads raw PCAP artifacts directly from CTF_CHALLENGE_DIR with zero runtime scratch/stages file dependencies."),
-            ]
-        } else if has_mem_disk || has_db {
-            vec![
-                String::from("Track A (Memory/Disk/SQLite Structural Recovery): run Volatility 3 (`vol`), Sleuth Kit (`mmls`/`fls`/`icat`), or SQLite schema + WAL/journal/freelist parsers in one bounded pass."),
-                String::from("Track B (Timeline & Deleted Artifact Extraction): correlate EVTX/registry/inode/SQLite unallocated pages and verify carved spans via `span_reassembly` (`carve_map`)."),
-                String::from("Track C (Credential & Payload Decoding): decode extracted tokens, compressed streams, or XOR/base64 payloads deterministically."),
-                String::from("Track D (Direct-From-Artifact Solver): ensure solve.py extracts dynamically from CTF_CHALLENGE_DIR with zero runtime scratch/stages file dependencies."),
-            ]
-        } else if has_image || has_audio {
-            vec![
-                String::from("Track A (Container, Chunk & Trailer Carving): inspect PNG/JPEG chunks, CRC32 integrity, EXIF/metadata, and trailing bytes after IEND/EOI; verify spans via `span_reassembly` (`carve_map`)."),
-                String::from("Track B (Bit-Plane, Channel & Signal Extraction): inspect RGB/alpha LSB planes, palette indices, audio spectrogram/FFT, DTMF/Morse/FSK modulation, and `tesseract` OCR if text renders visually."),
-                String::from("Track C (Corrupted Header & Dimension Repair): check IHDR width/height against IDAT length and CRC32 (`checksum_preimage`)."),
-                String::from("Track D (Direct-From-Artifact Solver): ensure solve.py reads raw media directly from CTF_CHALLENGE_DIR with zero runtime scratch/stages file dependencies."),
-            ]
-        } else {
-            vec![
-                String::from("Track A (Container, Header & Embedded Carving): inspect exact magic headers, trailer bytes (IEND/EOI/EOCD), embedded signatures (ZIP/GZIP/SQLite/PNG), chunks, and EXIF/archive metadata in one Python script."),
-                String::from("Track B (Stream, Protocol & Payload Reconstruction): reassemble flows, parse document/PDF/Office XML objects or log timelines, and decode layered encodings (base64/hex/zlib/XOR)."),
-                String::from("Track C (Deleted & Anomaly Forensics): check slack space, corrupted headers/CRCs, hidden archive entries, and out-of-order timestamps."),
-                String::from("Track D (Direct-From-Artifact Solver): ensure solve.py reads raw artifacts directly from CTF_CHALLENGE_DIR without temporary extracted files."),
-            ]
-        };
+        let mut recommended_tracks = Vec::new();
+        if has_pcap {
+            recommended_tracks.push(String::from(
+                "Track (PCAP Protocol Hierarchy & Flow Reassembly): run `capinfos` + `tshark -n -q -z io,phs` + targeted `tshark -n -T fields` (never `-V` or scapy for triage); reassemble TCP/HTTP/DNS/USB-HID/ICMP streams cleanly and verify continuity via `span_reassembly` (`stream_reassembly`).",
+            ));
+            recommended_tracks.push(String::from(
+                "Track (Payload Carving & Keylog Decryption): extract transferred objects, TLS keylogs, DNS/ICMP exfil labels, or USB keystroke scancodes (`usb.capdata`/`usbhid.data`) in one bounded Python pass.",
+            ));
+        }
+        if has_mem_disk || has_db || has_windows_artifacts {
+            recommended_tracks.push(String::from(
+                "Track (Memory/Disk/SQLite Structural Recovery): open SQLite strictly with `file:<db>?mode=ro&immutable=1` plus raw WAL/journal/freelist page scan (avoid `.dump`); use Volatility 3 (`vol`) or Sleuth Kit (`mmls`/`fls`/`icat`) / EVTX/registry parsers in one bounded pass.",
+            ));
+        }
+        if has_image || has_audio {
+            recommended_tracks.push(String::from(
+                "Track (Image/Audio Container, Chunk & Signal Extraction): run `pngcheck -v` (accepting rc=2) + `zbarimg -q` before Python LSB/palette/IHDR-CRC repair (`checksum_preimage`) or audio spectrogram/FFT/DTMF/Morse/FSK decoding.",
+            ));
+        }
+        if has_archive || has_git_vcs {
+            recommended_tracks.push(String::from(
+                "Track (Archive, Document & Git Recovery): inspect PDF incremental streams (`pdfinfo`/`qpdf`/`pypdf`), Office XML/VBA (`oleid`/`olevba`), ZIP EOCD/CRC anomalies, or `git log --all` / `git fsck --full` unreachable objects.",
+            ));
+        }
+        if recommended_tracks.is_empty() {
+            recommended_tracks.push(String::from(
+                "Track (Container, Header & Embedded Carving): inspect exact magic headers, trailer bytes (IEND/EOI/EOCD), embedded signatures (ZIP/GZIP/SQLite/PNG), chunks, and metadata in one bounded Python/rg pass.",
+            ));
+        }
+        recommended_tracks.push(String::from(
+            "Track (Direct-From-Artifact Solver): ensure solve.py reads raw artifacts directly from CTF_CHALLENGE_DIR with zero runtime scratch/stages file dependencies.",
+        ));
 
         let recon_checklist = vec![
             String::from("Run ONE compact Python pass over challenge_dir: file sizes, magic headers vs extensions, container end markers, and embedded signature byte offsets."),

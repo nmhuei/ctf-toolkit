@@ -12,13 +12,17 @@ use super::{
     push_unique, read_bounded_text_files,
 };
 
-const CRYPTO_BINS: &[&str] = &["python3", "sage", "flatter", "fplll", "gp", "openssl"];
+const CRYPTO_BINS: &[&str] = &["python3", "sage", "flatter", "fplll", "ecm", "gp", "openssl"];
 const CRYPTO_PY: &[&str] = &[
     "pycryptodome",
     "cryptography",
     "ecdsa",
     "flint",
+    "cypari2",
     "z3",
+    "pysat",
+    "pycryptosat",
+    "ortools",
     "sympy",
     "gmpy2",
     "fpylll",
@@ -40,7 +44,7 @@ fn crypto_regexes() -> &'static CryptoRegexes {
     static RE: OnceLock<CryptoRegexes> = OnceLock::new();
     RE.get_or_init(|| CryptoRegexes {
         param_assign: Regex::new(
-            r"(?im)^\s*(n|n\d+|modulus|mod|p|q|e|d|c|c\d+|ct|g|phi)\s*[:=]\s*(0x[0-9a-fA-F_]+|[0-9][0-9_]{0,4096})\b",
+            r#"(?im)(?:^|[\{,\s])["']?(n|n\d+|modulus|mod|p|q|e|d|c|c\d+|ct|g|phi)["']?\s*[:=]\s*["']?(0x[0-9a-fA-F_]+|[0-9][0-9_]{0,4096})["']?\b"#,
         )
         .ok(),
         docker_sha256: Regex::new(r"(?i)@sha256:[0-9a-f]+").ok(),
@@ -300,16 +304,16 @@ impl CategoryStrategy for CryptoStrategy {
                     &mut static_facts,
                     format!("Detected RSA modulus size ~{max_n} bits (count={modulus_count})"),
                 );
-                if max_n < 256 {
+                if max_n <= 192 {
                     push_unique(&mut sub_archetypes, String::from("rsa_small_modulus"));
                     push_unique(
                         &mut complexity_checks,
-                        format!("N is ~{max_n}-bit: direct local factorization (sympy/ECM/sage) is fast (<5s)."),
+                        format!("N is ~{max_n}-bit (<=192b): fast local factorization works via PARI/GP `gp -q -f` or `cypari2` (<2s; avoid slow sympy.factorint >=192b); use `ecm` for unbalanced factors <=65b."),
                     );
                 } else {
                     push_unique(
                         &mut complexity_checks,
-                        format!("N is ~{max_n}-bit: general factoring is infeasible (>2^80); derive algebraic structure, shared factors, leaked bits, or small roots."),
+                        format!("N is ~{max_n}-bit (>192b): general balanced factoring is infeasible (>15s even at 224b); test quick `ecm` for unbalanced <=65b factors, pairwise GCD, Wiener/Boneh-Durfee, or derive algebraic/small-root structure."),
                     );
                 }
             }
@@ -371,13 +375,13 @@ impl CategoryStrategy for CryptoStrategy {
                 push_unique(
                     &mut static_facts,
                     String::from(
-                        "Fast multi-threaded lattice reducer available on PATH: flatter (`OPENBLAS_NUM_THREADS=1 flatter [-rhf 1.04] < in.lat`; strict space-separated fplll format `[[a b]\\n[c d]]` with NO commas; single-dash flags only, never `--help`).",
+                        "Fast lattice engines: default `OPENBLAS_NUM_THREADS=1 flatter < in.lat` (DO NOT pass `-rhf 1.04`, which misses 256-bit HNP; strict space-separated fplll format `[[a b]\\n[c d]]` with NO commas; single-dash flags only); use `fplll` (~8x faster) on <=64-bit NTRU lattices; chain `flatter -> fpylll BKZ-20` with early-exit on dense knapsacks.",
                     ),
                 );
                 push_unique(
                     &mut complexity_checks,
                     String::from(
-                        "Verify lattice dimension <= ~300-350 for flatter on 64-bit entries (<= ~120 for pure LLL/BKZ-20) within 120s budget; reduce algebraic dimension first if dim > 350 and confirm target vector norm < Gaussian heuristic.",
+                        "Verify lattice dimension <= ~300-350 for flatter on 64-bit entries (<= ~120 for BKZ-20); for Coppersmith small roots prefer `python3 + flatter + cypari2` (>34x faster than Sage `small_roots`); reduce algebraic dimension first and confirm target norm < Gaussian heuristic.",
                     ),
                 );
             } else {
@@ -396,17 +400,27 @@ impl CategoryStrategy for CryptoStrategy {
                     ),
                 );
             }
-            if toolchain.has_binary("gp") {
-                push_unique(
-                    &mut static_facts,
-                    String::from(
-                        "PARI/GP stack hint: pass `gp -s 1G` or `default(parisizemax, 1024^3)` for large lattice/polynomial reductions.",
-                    ),
-                );
-            }
             escalate_kinds.insert("lattice_cvp_svp");
             escalate_kinds.insert("integer_linear");
             escalate_kinds.insert("multivariate_modular_poly");
+        }
+        if toolchain.has_binary("gp") && (has_lattice || has_rsa || has_dlp_dh || has_ecc) {
+            push_unique(
+                &mut static_facts,
+                String::from(
+                    "PARI/GP fast algebra (`gp -q -f -s 1G` or `cypari2`): ~25-40x faster than SymPy for F_p[x] factoring/roots and <=192b integer factoring; pass `default(parisizemax, 1024^3)` for large reductions.",
+                ),
+            );
+        }
+        if (has_xor_linear || has_prng_lfsr || has_symmetric)
+            && (toolchain.has_python_module("pycryptosat") || toolchain.has_python_module("pysat"))
+        {
+            push_unique(
+                &mut static_facts,
+                String::from(
+                    "Bit-level linear/SAT engine order: use pure-Python int-bitmask Gaussian elimination for GF(2) linear systems (n<=2048, ~25ms, >590x faster than Z3); for nonlinear ARX/NLFSR bit systems prefer `pycryptosat` (XOR-Gauss+CDCL) or `pysat` (`cadical195`/`kissat`) before Z3 (~27-39x faster).",
+                ),
+            );
         }
         if lower.contains("discrete_log")
             || lower.contains("diffie")

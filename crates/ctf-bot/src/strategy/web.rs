@@ -11,7 +11,9 @@ use super::{
     push_unique, read_bounded_text_files,
 };
 
-const WEB_BINS: &[&str] = &["python3", "curl", "docker", "sqlite3", "openssl", "node"];
+const WEB_BINS: &[&str] = &[
+    "python3", "curl", "docker", "sqlite3", "openssl", "node", "rg", "yq", "jq", "ruff",
+];
 const WEB_PY: &[&str] = &[
     "requests",
     "httpx",
@@ -543,7 +545,7 @@ impl CategoryStrategy for WebStrategy {
             push_unique(&mut sub_archetypes, String::from("compose_local"));
             push_unique(
                 &mut static_facts,
-                String::from("Container compose definition detected: validate locally against compose/unit harness before remote."),
+                String::from("Container compose definition detected: map service graph, ports/links, proxy routes, and backend handlers statically first, then validate locally against compose/unit harness before remote."),
             );
         }
         if has_remote {

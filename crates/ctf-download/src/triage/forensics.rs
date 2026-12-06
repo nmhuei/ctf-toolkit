@@ -540,8 +540,10 @@ fn inspect_sqlite_file(
         }
     }
 
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if let Ok(conn) = Connection::open_with_flags(abs_path, flags) {
+    let uri_path = sqlite_immutable_file_uri(abs_path);
+    let flags =
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if let Ok(conn) = Connection::open_with_flags(&uri_path, flags) {
         let _ = conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true);
         let _ = conn.execute_batch("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;");
         if let Ok(mut stmt) = conn.prepare(
@@ -581,6 +583,22 @@ fn inspect_sqlite_file(
         details,
         warnings,
     })
+}
+
+fn sqlite_immutable_file_uri(abs_path: &Path) -> String {
+    let raw = abs_path.to_string_lossy();
+    let mut encoded = String::with_capacity(raw.len().saturating_add(28));
+    encoded.push_str("file:");
+    for ch in raw.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3f"),
+            '#' => encoded.push_str("%23"),
+            _ => encoded.push(ch),
+        }
+    }
+    encoded.push_str("?mode=ro&immutable=1");
+    encoded
 }
 
 fn parse_sqlite_header_100(

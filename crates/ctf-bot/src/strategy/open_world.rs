@@ -248,6 +248,7 @@ fn is_known_text_or_config_ext(rel: &str) -> bool {
         ".bash", ".md", ".txt", ".json", ".yml", ".yaml", ".toml", ".xml", ".html", ".htm",
         ".css", ".csv", ".sql", ".log", ".ini", ".cfg", ".conf", ".proto", ".tf", ".tfvars",
         ".v", ".sv", ".vhd", ".vhdl", ".qasm", ".smt2", ".asm", ".s", ".move", ".cairo",
+        ".dbc", ".asc", ".trc", ".urdf", ".sdf",
         ".lock", ".gitignore", ".dockerignore",
     ];
     let low = rel.replace('\\', "/").to_ascii_lowercase();
@@ -368,7 +369,8 @@ fn member_priority(member_path: &str) -> u8 {
         ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".php", ".rb", ".pl", ".java", ".kt", ".cs", ".sh",
         ".bash", ".asm", ".s", ".v", ".sv", ".vhd", ".vhdl", ".wat", ".proto", ".tf", ".tfvars",
         ".qasm", ".smt2", ".lean", ".coq", ".bf", ".b98", ".sql", ".graphql", ".gql", ".html",
-        ".htm", ".jinja", ".jinja2", ".ejs", ".pug", ".twig", ".hbs",
+        ".htm", ".jinja", ".jinja2", ".ejs", ".pug", ".twig", ".hbs", ".dbc", ".asc", ".trc",
+        ".urdf", ".sdf",
     ];
     if HIGH_SIGNAL_EXTS.iter().any(|ext| file_name.ends_with(ext)) {
         return 0;
@@ -1301,10 +1303,13 @@ fn enrich_open_world_domains(
     let has_non_web_image = pre.category != "web"
         && ctx.observed_files_lower.iter().any(|f| {
             !is_web_asset_path(f)
-                && (f.ends_with(".jpg")
+                && (f.ends_with(".png")
+                    || f.ends_with(".jpg")
                     || f.ends_with(".jpeg")
                     || f.ends_with(".gif")
-                    || f.ends_with(".bmp"))
+                    || f.ends_with(".bmp")
+                    || f.ends_with(".webp")
+                    || f.ends_with(".tiff"))
         });
     let has_document_media = (ctx.open_world_mode
         || !matches!(pre.category.as_str(), "forensics" | "osint" | "reverse"))
@@ -1346,13 +1351,27 @@ fn enrich_open_world_domains(
         );
     }
 
-    let has_custom_protocol = has_file_ext(ctx.observed_files_lower, &[".proto"])
+    let has_custom_protocol = has_file_ext(ctx.observed_files_lower, &[".proto", ".dbc", ".asc", ".trc"])
         || has_any_token(
             ctx.word_tokens,
-            &["grpc", "protobuf", "websocket", "mqtt", "modbus", "coap", "canbus"],
+            &[
+                "grpc",
+                "protobuf",
+                "websocket",
+                "mqtt",
+                "modbus",
+                "coap",
+                "canbus",
+                "dbc",
+                "uds",
+                "obd",
+                "j1939",
+                "can_id",
+                "telemetry",
+            ],
         )
         || (ctx.open_world_mode
-            && has_any_token(ctx.raw_tokens, &["ics", "scada", "automotive", "canbus"]))
+            && has_any_token(ctx.raw_tokens, &["ics", "scada", "automotive", "canbus", "telemetry"]))
         || (ctx.open_world_mode && is_non_http_tcp_endpoint(ctx.input));
 
     if has_custom_protocol {
@@ -1364,19 +1383,91 @@ fn enrich_open_world_domains(
         merge_toolchain_partition(
             pre,
             toolchain,
-            &["python3", "protoc", "tshark", "nc", "socat", "openssl", "curl"],
-            &["protobuf", "websockets", "aiohttp", "scapy", "pwntools"],
+            &[
+                "python3", "gcc", "clang", "protoc", "tshark", "nc", "socat", "openssl", "curl",
+            ],
+            &[
+                "protobuf",
+                "websockets",
+                "aiohttp",
+                "scapy",
+                "numpy",
+                "scipy",
+                "numba",
+                "pwntools",
+            ],
         );
         push_unique(
             &mut pre.static_facts,
             String::from(
-                "Open-world Custom Protocol/Network surface detected: map exact wire framing, schema (Protobuf/gRPC/WebSocket/MQTT/Modbus/CoAP/TCP), and handshake transitions before scripting deterministic replay.",
+                "Open-world Custom Protocol/Network surface detected: map exact wire framing, schema (Protobuf/gRPC/CAN-DBC/UDS/WebSocket/MQTT/Modbus/TCP), and handshake transitions before scripting deterministic replay.",
             ),
         );
         push_unique(
             &mut pre.recommended_tracks,
             String::from(
-                "Track (Custom Protocol & Wire Framing): decode schema/framing rules locally (protoc/protobuf/struct), verify handshake state transitions, and script deterministic remote interaction.",
+                "Track (Custom Protocol & Wire Framing): decode schema/framing rules locally (zero-dep DBC regex+bit-unpacker or protoc/struct), verify handshake state transitions, and script deterministic remote interaction.",
+            ),
+        );
+        if has_live_target_endpoint(ctx.input) {
+            pre.verifier_hints.allow_network_execution = true;
+        }
+    }
+
+    let sim_hits = [
+        "throttle",
+        "brake",
+        "steering",
+        "lap",
+        "track",
+        "waypoint",
+        "curvature",
+        "slip",
+        "bicycle",
+        "pid",
+        "mpc",
+        "dynamics",
+        "kinematics",
+        "actuator",
+        "telemetry",
+        "race",
+        "chassis",
+    ]
+    .iter()
+    .filter(|&&tok| has_any_token(ctx.word_tokens, &[tok]))
+    .count();
+    let has_cyber_physical_sim = has_file_ext(
+        ctx.observed_files_lower,
+        &[".dbc", ".urdf", ".sdf"],
+    ) || sim_hits >= 3
+        || (sim_hits >= 2
+            && has_any_token(
+                ctx.raw_tokens,
+                &["automotive", "canbus", "telemetry", "game", "robotics", "control"],
+            ));
+
+    if has_cyber_physical_sim {
+        fired = true;
+        push_unique(
+            &mut pre.sub_archetypes,
+            String::from("open_cyber_physical_sim"),
+        );
+        merge_toolchain_partition(
+            pre,
+            toolchain,
+            &["python3", "gcc", "clang", "rustc"],
+            &["numpy", "scipy", "numba"],
+        );
+        push_unique(
+            &mut pre.static_facts,
+            String::from(
+                "Cyber-Physical / Control-Sim engine thresholds: for >=15 simulation rollouts compile a `gcc -O3 -march=native -shared -fPIC` ctypes C kernel (~19x faster than Python, 5.8x faster cold start than Numba); NEVER use NumPy for batch B<32 (26.7x slower than scalar Python) or L-BFGS-B on discontinuous lap penalties; derive an analytical friction-circle/curvature speed profile + low-dim (<=8p) Powell + closed-loop feedback with -5% grip safety margin; NEVER run heavy optimization loops inside final solve.py.",
+            ),
+        );
+        push_unique(
+            &mut pre.recommended_tracks,
+            String::from(
+                "Track (System-ID, C-Kernel Surrogate & Robust Closed-Loop Control): (1) excite full plant envelope (power limit, coast-down, slalom, braking) and fit parameters via `scipy.optimize.least_squares` to exact parity; (2) compile surrogate rollout kernel with `gcc -O3` via `ctypes` (verify <=1e-12 parity); (3) start from analytical curvature/friction-circle speed profile + <=8-param robust Powell offline, then bake closed-loop constants into solve.py.",
             ),
         );
         if has_live_target_endpoint(ctx.input) {

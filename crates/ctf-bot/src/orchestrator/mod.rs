@@ -44,6 +44,9 @@ use tokio_util::sync::CancellationToken;
 use crate::binary_cache_harvest::harvest_tool_output_attributed;
 use crate::bus::{BotMessageBus, BusMessageKind, TechniqueState};
 use crate::models::{BotConfig, BotWorkspaceLayout, PlannerMode, WorkerPaths, resolve_model_alias};
+use crate::pipeline::{
+    inject_stage0_into_pre_analysis, persist_stage0_artifacts, run_stage0_pipeline,
+};
 use crate::planner::{
     SafeRephraseTier, TaskPlanner, format_binary_cache_markdown,
     partition_hypotheses_for_category,
@@ -1869,7 +1872,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         } else {
             profile.category.as_str()
         };
-        let category_pre_analysis = strategy_registry.pre_analyze(pre_analyze_category, &pre_input);
+        let mut category_pre_analysis = strategy_registry.pre_analyze(pre_analyze_category, &pre_input);
         let open_world_mode = category_pre_analysis.open_world_mode;
         let raw_category_label = (!category_pre_analysis.raw_category_label.trim().is_empty())
             .then(|| category_pre_analysis.raw_category_label.clone());
@@ -1888,6 +1891,31 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         let mut effective_solvers = topology.parallel_solvers.clamp(1, 4);
         if self.config.topology_override.parallel_solvers.is_none() {
             effective_solvers = effective_solvers.min(ram_pair_ceiling).max(1);
+        }
+        let stage0_report = run_stage0_pipeline(
+            &item.challenge_dir,
+            &item.literal_files,
+            &category_pre_analysis,
+            crate::strategy::ToolchainInventory::detect_cached(),
+        );
+        if !stage0_report.is_empty() {
+            inject_stage0_into_pre_analysis(&mut category_pre_analysis, &stage0_report);
+            let slot_dirs: Vec<PathBuf> = (0..effective_solvers)
+                .map(|idx| worker_paths.slot_dir(idx))
+                .collect();
+            persist_stage0_artifacts(&worker_paths.dir, &slot_dirs, &stage0_report);
+            append_scrubbed_live_log(
+                &live_log_path,
+                &format!(
+                    "stage0_pipeline challenge={} domains=[{}] findings={} elapsed_ms={}",
+                    item.challenge.id,
+                    stage0_report.domains_run.join(","),
+                    stage0_report.findings.len(),
+                    stage0_report.elapsed_ms
+                ),
+                compiled_flag_regex.as_ref(),
+                None,
+            );
         }
         let mut effective_scouts = topology.scout_count.clamp(0, 4);
         if self.config.topology_override.parallel_solvers.is_none()

@@ -286,12 +286,29 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .saturating_duration_since(tokio::time::Instant::now())
             .as_secs();
         let now_unix_i64 = Utc::now().timestamp();
-        let handoff_cooling = state
-            .opencode_handoff_cooldown_until_unix
-            .is_some_and(|until| until > now_unix_i64);
-        if !self.config.opencode_fallback || handoff_cooling || rem_wall < 30 {
+        let allow_opencode =
+            self.config.opencode_fallback || matches!(self.backend.launch_mode(), LaunchMode::OpenCode);
+        if !allow_opencode || rem_wall < 30 {
             return false;
         }
+        if let Some(until) = state.opencode_handoff_cooldown_until_unix
+            && until > now_unix_i64
+        {
+            let wait_secs = u64::try_from(until.saturating_sub(now_unix_i64)).unwrap_or(0);
+            let is_terminal_refusal = trigger_reason.contains("filter")
+                || trigger_reason.contains("refus")
+                || matches!(self.backend.launch_mode(), LaunchMode::OpenCode);
+            if self.config.budgets.until_solved
+                && is_terminal_refusal
+                && wait_secs <= 180
+                && rem_wall > wait_secs.saturating_add(30)
+            {
+                tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            } else {
+                return false;
+            }
+        }
+        let now_unix_i64 = Utc::now().timestamp();
         let now_unix_u64 = u64::try_from(now_unix_i64.max(0)).unwrap_or(0);
         let oc_ladder = if self.config.opencode_models.is_empty() {
             rank_opencode_ladder_for_category_with_spread(
@@ -446,9 +463,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .wall_deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .as_secs();
-        let agy_available = state.use_opencode_fallback
-            || !matches!(self.backend.launch_mode(), LaunchMode::OpenCode)
-            || detect_agy_binary(&self.config.agy_binary).is_some();
+        let agy_available = !matches!(self.backend.launch_mode(), LaunchMode::OpenCode)
+            && (state.use_opencode_fallback || detect_agy_binary(&self.config.agy_binary).is_some());
         if agy_available && rem_wall >= MIN_TURN_REMAINING_SECS {
             let shared_blocked = lock_unpoisoned(&ctx.filter_blocked_models).clone();
             let fb_run_id = format!(
@@ -465,6 +481,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     cancel,
                 )
                 .await
+                .filter(|m| !m.starts_with("opencode/"))
             {
                 self.release_model_probe(&healthy_agy, &fb_run_id, Utc::now().timestamp());
                 let prev_model = state.active_model.clone();

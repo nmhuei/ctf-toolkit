@@ -354,6 +354,27 @@ impl AutoTriageEngine {
             }
 
             if meta.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    let low = name.to_ascii_lowercase();
+                    if matches!(
+                        low.as_str(),
+                        "node_modules"
+                            | ".next"
+                            | ".nuxt"
+                            | "dist"
+                            | "build"
+                            | "vendor"
+                            | ".venv"
+                            | "venv"
+                            | "target"
+                            | "coverage"
+                            | "__pycache__"
+                            | ".pytest_cache"
+                            | ".mypy_cache"
+                    ) {
+                        continue;
+                    }
+                }
                 self.collect_files(root, &path, depth + 1, out, warnings, truncated)?;
                 continue;
             }

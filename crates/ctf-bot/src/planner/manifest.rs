@@ -598,6 +598,12 @@ pub fn format_triage_fields(triage: Option<&TriageReport>) -> (String, String, S
                 join_capped_chars(&container.extra_hosts, ", ", 80)
             ));
         }
+        if !container.links.is_empty() {
+            parts.push(format!(
+                "links=[{}]",
+                join_capped_chars(&container.links, ", ", 80)
+            ));
+        }
         if !parts.is_empty() {
             summary_lines.push(format!("- Container: {}", parts.join(" | ")));
         }

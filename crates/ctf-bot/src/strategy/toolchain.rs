@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,7 +52,25 @@ pub(super) const PROBED_BINARIES: &[&str] = &[
     "openssl",
     "flatter",
     "fplll",
+    "ecm",
     "gp",
+    "rg",
+    "yq",
+    "ruff",
+    "bandit",
+    "ast-grep",
+    "pngcheck",
+    "zbarimg",
+    "oleid",
+    "olevba",
+    "yara",
+    "pdfid",
+    "mutool",
+    "ffprobe",
+    "identify",
+    "zipinfo",
+    "fsstat",
+    "tsk_recover",
     "nasm",
     "strace",
     "ltrace",
@@ -167,21 +185,40 @@ pub(super) const PROBED_PYTHON_MODULES: &[(&str, &str)] = &[
     ("dns", "dnspython"),
     ("networkx", "networkx"),
     ("google.protobuf", "protobuf"),
+    ("numba", "numba"),
+    ("cython", "cython"),
+    ("cantools", "cantools"),
+    ("can", "python-can"),
+    ("cvxpy", "cvxpy"),
+    ("optuna", "optuna"),
+    ("pysat", "pysat"),
+    ("pycryptosat", "pycryptosat"),
+    ("ortools", "ortools"),
+    ("Registry", "python-registry"),
+    ("olefile", "olefile"),
+    ("zstandard", "zstandard"),
+    ("magic", "python-magic"),
+    ("png", "pypng"),
 ];
 
 pub(super) const PYTHON_MODULE_ALIASES: &[(&str, &str)] = &[("Cryptodome", "pycryptodome")];
 
-const SAGE_COLOCATED_BINARIES: &[&str] = &["flatter", "fplll", "gp"];
+const SAGE_COLOCATED_BINARIES: &[&str] = &["flatter", "fplll", "ecm", "gp"];
 const SAGE_PYTHON_MODULES: &[(&str, &str)] = &[
     ("fpylll", "fpylll"),
     ("cypari2", "cypari2"),
     ("flint", "flint"),
+    ("ortools", "ortools"),
+    ("pysat", "pysat"),
+    ("pycryptosat", "pycryptosat"),
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolchainInventory {
     pub binaries: BTreeSet<String>,
     pub python_modules: BTreeSet<String>,
+    pub resolved_binaries: BTreeMap<String, PathBuf>,
+    pub sage_python: Option<PathBuf>,
 }
 
 impl ToolchainInventory {
@@ -194,11 +231,13 @@ impl ToolchainInventory {
         Self {
             binaries: binaries.iter().map(|s| (*s).to_owned()).collect(),
             python_modules: python_modules.iter().map(|s| (*s).to_owned()).collect(),
+            resolved_binaries: BTreeMap::new(),
+            sage_python: None,
         }
     }
 
     pub fn detect_now() -> Self {
-        let mut binaries = detect_path_binaries(PROBED_BINARIES);
+        let (mut binaries, mut resolved_binaries) = detect_path_binaries_with_paths(PROBED_BINARIES);
         let sys_python_canon = find_binary_on_path("python3")
             .map(|p| fs::canonicalize(&p).unwrap_or(p));
         let mut python_modules = if binaries.contains("python3") {
@@ -210,24 +249,39 @@ impl ToolchainInventory {
         } else {
             BTreeSet::new()
         };
+        let mut sage_python = None;
         if binaries.contains("sage")
-            && let Some(sage_path) = find_binary_on_path("sage")
+            && let Some(sage_path) = resolved_binaries
+                .get("sage")
+                .cloned()
+                .or_else(|| find_binary_on_path("sage"))
         {
-            probe_sage_companion_tools_with_sys_python(
+            sage_python = probe_sage_companion_tools_with_paths(
                 &sage_path,
                 sys_python_canon.as_deref(),
                 &mut binaries,
+                &mut resolved_binaries,
                 &mut python_modules,
             );
         }
         Self {
             binaries,
             python_modules,
+            resolved_binaries,
+            sage_python,
         }
     }
 
     pub fn has_binary(&self, name: &str) -> bool {
         self.binaries.contains(name)
+    }
+
+    pub fn binary_path(&self, name: &str) -> Option<&Path> {
+        self.resolved_binaries.get(name).map(PathBuf::as_path)
+    }
+
+    pub fn sage_python_path(&self) -> Option<&Path> {
+        self.sage_python.as_deref()
     }
 
     pub fn has_python_module(&self, label: &str) -> bool {
@@ -302,6 +356,7 @@ fn search_path_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(test)]
 pub(super) fn detect_path_binaries_in_dirs(
     dirs: &[PathBuf],
     names: &[&str],
@@ -330,9 +385,36 @@ pub(super) fn detect_path_binaries_in_dirs(
     found
 }
 
-fn detect_path_binaries(names: &[&str]) -> BTreeSet<String> {
+fn detect_path_binaries_with_paths(
+    names: &[&str],
+) -> (BTreeSet<String>, BTreeMap<String, PathBuf>) {
     let dirs = search_path_dirs();
-    detect_path_binaries_in_dirs(&dirs, names, BINARY_ALIASES)
+    let mut found = BTreeSet::new();
+    let mut paths = BTreeMap::new();
+    for &name in names {
+        for dir in &dirs {
+            let cand = dir.join(name);
+            if is_executable_file(&cand) {
+                found.insert(name.to_owned());
+                paths.insert(name.to_owned(), cand);
+                break;
+            }
+        }
+    }
+    for &(alias_exe, canonical) in BINARY_ALIASES {
+        if found.contains(canonical) || !names.contains(&canonical) {
+            continue;
+        }
+        for dir in &dirs {
+            let cand = dir.join(alias_exe);
+            if is_executable_file(&cand) {
+                found.insert(canonical.to_owned());
+                paths.insert(canonical.to_owned(), cand);
+                break;
+            }
+        }
+    }
+    (found, paths)
 }
 
 fn find_binary_on_path(name: &str) -> Option<PathBuf> {
@@ -345,16 +427,32 @@ fn find_binary_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(test)]
 pub(super) fn probe_sage_companion_tools_with_sys_python(
     sage_path: &Path,
     sys_python_canon: Option<&Path>,
     binaries: &mut BTreeSet<String>,
     python_modules: &mut BTreeSet<String>,
 ) {
+    let mut resolved = BTreeMap::new();
+    let _ = probe_sage_companion_tools_with_paths(
+        sage_path,
+        sys_python_canon,
+        binaries,
+        &mut resolved,
+        python_modules,
+    );
+}
+
+fn probe_sage_companion_tools_with_paths(
+    sage_path: &Path,
+    sys_python_canon: Option<&Path>,
+    binaries: &mut BTreeSet<String>,
+    resolved_binaries: &mut BTreeMap<String, PathBuf>,
+    python_modules: &mut BTreeSet<String>,
+) -> Option<PathBuf> {
     let resolved = fs::canonicalize(sage_path).unwrap_or_else(|_| sage_path.to_path_buf());
-    let Some(sage_dir) = resolved.parent() else {
-        return;
-    };
+    let sage_dir = resolved.parent()?;
     let mut candidate_dirs = vec![sage_dir.to_path_buf()];
     let nested_bin = sage_dir.join("bin");
     if nested_bin.is_dir() && nested_bin != sage_dir {
@@ -362,8 +460,12 @@ pub(super) fn probe_sage_companion_tools_with_sys_python(
     }
     for dir in &candidate_dirs {
         for &bin_name in SAGE_COLOCATED_BINARIES {
-            if is_executable_file(&dir.join(bin_name)) {
+            let cand = dir.join(bin_name);
+            if is_executable_file(&cand) {
                 binaries.insert(bin_name.to_owned());
+                resolved_binaries
+                    .entry(bin_name.to_owned())
+                    .or_insert(cand);
             }
         }
     }
@@ -373,14 +475,15 @@ pub(super) fn probe_sage_companion_tools_with_sys_python(
             if is_executable_file(&py_path) {
                 let py_canon = fs::canonicalize(&py_path).unwrap_or_else(|_| py_path.clone());
                 if sys_python_canon.is_some_and(|sys_p| sys_p == py_canon.as_path()) {
-                    return;
+                    return None;
                 }
                 let extra = detect_python_modules_with_bin(&py_path, SAGE_PYTHON_MODULES);
                 python_modules.extend(extra);
-                return;
+                return Some(py_path);
             }
         }
     }
+    None
 }
 
 pub(super) fn detect_python_modules_with_bin_in_dir(

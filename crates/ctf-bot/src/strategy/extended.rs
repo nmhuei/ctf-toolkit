@@ -38,9 +38,19 @@ const OSINT_BINS: &[&str] = &[
 const OSINT_PY: &[&str] = &["pillow", "requests", "dnspython", "exifread"];
 
 const GENERAL_BINS: &[&str] = &[
-    "python3", "file", "strings", "nasm", "gcc", "ld", "objdump", "readelf", "gdb", "unzip",
+    "python3", "file", "strings", "nasm", "gcc", "clang", "ld", "objdump", "readelf", "gdb",
+    "unzip",
 ];
-const GENERAL_PY: &[&str] = &["z3", "sympy", "numpy", "pwntools", "capstone", "pillow"];
+const GENERAL_PY: &[&str] = &[
+    "z3",
+    "sympy",
+    "numpy",
+    "scipy",
+    "numba",
+    "pwntools",
+    "capstone",
+    "pillow",
+];
 
 struct ExtendedRegexes {
     hw_sig: Option<Regex>,
@@ -869,6 +879,22 @@ impl CategoryStrategy for GeneralStrategy {
             {
                 out.push((
                     String::from("protocol_state_progress"),
+                    trimmed.chars().take(120).collect(),
+                ));
+            }
+            if (low.contains("rmse")
+                || low.contains("parity_diff")
+                || low.contains("ms/rollout")
+                || low.contains("lap_time")
+                || low.contains("max_ey")
+                || low.contains("sysid"))
+                && (low.contains('=')
+                    || low.contains("valid")
+                    || low.contains("verified")
+                    || low.contains("ok"))
+            {
+                out.push((
+                    String::from("simulation_control_progress"),
                     trimmed.chars().take(120).collect(),
                 ));
             }
