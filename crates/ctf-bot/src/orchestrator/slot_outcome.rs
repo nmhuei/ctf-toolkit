@@ -2741,7 +2741,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     state.consecutive_warm_continuations =
                         state.consecutive_warm_continuations.saturating_add(1);
                     state.pending_veto_pin = Some(String::from(
-                        "Previous turn hit its wall-time slice while actively progressing. Resume immediately from your working context without re-reading unchanged files, converge into standalone solve.py, test it, and emit <!-- GOAL_COMPLETE -->.",
+                        "Previous turn hit its wall-time slice while actively progressing. Resume immediately from your working context without re-reading unchanged files, update scratch/STATE.md with confirmed invariants/offsets/tested hypotheses, converge into standalone solve.py, test it, and emit <!-- GOAL_COMPLETE -->.",
                     ));
                     salvage_post_turn_without_stage_reverify(state, ctx);
                     append_scrubbed_live_log(

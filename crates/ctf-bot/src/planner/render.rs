@@ -1151,7 +1151,8 @@ impl TaskPlanner {
                 if !rendered.contains("$TMPDIR") {
                     rendered.push_str(
                         "\n\n## Temp & Scratch Hygiene\n\
-                         - Use `$TMPDIR` or `./scratch/` for temporary files; never write large temporary files to `/tmp`.\n",
+                         - Use `$TMPDIR` or `./scratch/` for temporary files; never write large temporary files to `/tmp`.\n\
+                         - Maintain `scratch/STATE.md` with confirmed addresses, protocol/physics parameters, and ruled-out hypotheses so resets and escalations preserve verified state (never read `scratch/` inside `solve.py`).\n",
                     );
                 }
                 if let Some(playbook) = req

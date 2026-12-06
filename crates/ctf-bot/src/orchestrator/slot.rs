@@ -1726,6 +1726,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 }
             }
         }
+        checkpoint.prune_witnesses_for_ledger(&stage_ledger);
         let mut rotated_stream_on_resume = false;
         if is_fresh_resume {
             if !rotated_on_startup
@@ -2437,6 +2438,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     .format_peer_delta(0, &state.slot_sender, DEFAULT_PEER_DELTA_MAX_CHARS)
                     .unwrap_or_default()
             };
+            state.checkpoint.prune_witnesses_for_ledger(&state.stage_ledger);
             state.checkpoint.set_peer_delta(&raw_peer_delta);
             let peer_delta_for_tail = {
                 let trimmed = raw_peer_delta.trim();

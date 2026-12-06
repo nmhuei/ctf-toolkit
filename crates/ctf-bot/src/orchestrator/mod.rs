@@ -2250,36 +2250,45 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 .collect(),
         );
         if let Some(ref sp) = initial_decomposed_stage_plan {
-            let stage_ids: Vec<String> = sp.stages.iter().map(|s| s.stage_id.clone()).collect();
-            let summary = format!(
-                "decomposer staged DAG {} ({} stages)",
-                sp.plan_id,
-                sp.stages.len()
-            );
-            let _ = append_bus_blocking(
-                Arc::clone(&bus),
-                item.challenge.id.clone(),
-                0,
-                String::from("decomposer"),
-                BusMessageKind::StagePlanned,
-                json!({
-                    "plan_id": sp.plan_id,
-                    "stages": stage_ids,
-                    "mode": "staged_dag",
-                    "summary": summary
-                }),
-            )
-            .await;
-            append_scrubbed_live_log(
-                &live_log_path,
-                &format!(
-                    "decomposer_staged_dag plan_id={} stages=[{}]",
+            let existing_slot0_ledger =
+                crate::stages::StageLedger::load_or_default(&worker_paths.slot_dir(0));
+            let superseded_by_persisted = existing_slot0_ledger.monolithic_fused
+                || existing_slot0_ledger
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.plan_id != sp.plan_id);
+            if !superseded_by_persisted {
+                let stage_ids: Vec<String> = sp.stages.iter().map(|s| s.stage_id.clone()).collect();
+                let summary = format!(
+                    "decomposer staged DAG {} ({} stages)",
                     sp.plan_id,
-                    stage_ids.join(",")
-                ),
-                compiled_flag_regex.as_ref(),
-                None,
-            );
+                    sp.stages.len()
+                );
+                let _ = append_bus_blocking(
+                    Arc::clone(&bus),
+                    item.challenge.id.clone(),
+                    0,
+                    String::from("decomposer"),
+                    BusMessageKind::StagePlanned,
+                    json!({
+                        "plan_id": sp.plan_id,
+                        "stages": stage_ids,
+                        "mode": "staged_dag",
+                        "summary": summary
+                    }),
+                )
+                .await;
+                append_scrubbed_live_log(
+                    &live_log_path,
+                    &format!(
+                        "decomposer_staged_dag plan_id={} stages=[{}]",
+                        sp.plan_id,
+                        stage_ids.join(",")
+                    ),
+                    compiled_flag_regex.as_ref(),
+                    None,
+                );
+            }
         }
 
         let mut slot_join_set: JoinSet<CtfResult<SlotOutcome>> = JoinSet::new();

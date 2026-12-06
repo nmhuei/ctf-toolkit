@@ -498,6 +498,26 @@ impl StageLedger {
             .count()
     }
 
+    pub fn active_plan_witnesses(&self) -> Vec<VerifiedStageWitness> {
+        if let Some(ref plan) = self.plan {
+            let active_ids: BTreeSet<&str> = plan
+                .stages
+                .iter()
+                .map(|s| s.stage_id.as_str())
+                .collect();
+            return self
+                .witnesses
+                .iter()
+                .filter(|w| active_ids.contains(w.stage_id.as_str()))
+                .cloned()
+                .collect();
+        }
+        if self.monolithic_fused {
+            return Vec::new();
+        }
+        self.witnesses.clone()
+    }
+
     pub fn evict_witnesses(&mut self, stage_ids: &BTreeSet<String>) -> usize {
         if stage_ids.is_empty() {
             return 0;

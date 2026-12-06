@@ -9,7 +9,9 @@ use chrono::Utc;
 use ctf_core::error::{CtfError, CtfResult};
 use ctf_core::models::ChallengeId;
 use ctf_core::sanitize::scrub_sensitive_text;
-use ctf_solver::escalate::{EscalateTask, TaskManifest, canonical_blake3_hex};
+use ctf_solver::escalate::{
+    EscalateTask, TaskManifest, canonical_blake3_hex, normalize_candidate_compat,
+};
 use ctf_solver::prompt::DisprovedKind;
 use ctf_storage::atomic::{
     AtomicFile, MODE_DIR_PRIVATE, MODE_PRIVATE, SyncPolicy, ensure_dir_mode,
@@ -2903,6 +2905,17 @@ impl ContextCheckpoint {
         true
     }
 
+    pub fn prune_witnesses_for_ledger(&mut self, ledger: &StageLedger) {
+        if let Some(ref plan) = ledger.plan {
+            let active_ids: HashSet<&str> =
+                plan.stages.iter().map(|s| s.stage_id.as_str()).collect();
+            self.verified_witnesses
+                .retain(|w| active_ids.contains(w.stage_id.as_str()));
+        } else if ledger.monolithic_fused {
+            self.verified_witnesses.clear();
+        }
+    }
+
     pub fn merge_disk_witnesses_and_artifacts(&mut self, checkpoint_path: &Path) {
         let Ok(disk) = Self::load(checkpoint_path) else {
             return;
@@ -3880,7 +3893,8 @@ impl ContextCheckpoint {
             let ep = self.instance_endpoint.as_deref().unwrap_or_default();
             let _ = ledger.reconcile_instance_epoch(epoch_hash, ep);
         }
-        for witness in ledger.witnesses.clone() {
+        self.prune_witnesses_for_ledger(&ledger);
+        for witness in ledger.active_plan_witnesses() {
             if self.record_verified_witness(witness) {
                 newly_verified_witnesses = newly_verified_witnesses.saturating_add(1);
             }
@@ -3888,24 +3902,18 @@ impl ContextCheckpoint {
 
         if verify_stages {
             let scanned = StageLedger::scan_on_disk_plans_and_candidates(slot_dir);
-            if let Some(ref tracker) = tracker_opt {
-                for plan in tracker.captured_stage_plans() {
-                    let is_new = ledger
-                        .plan
-                        .as_ref()
-                        .is_none_or(|existing| existing.plan_id != plan.plan_id);
-                    if is_new {
-                        let _ = ledger.set_plan(plan.clone());
+            if !ledger.monolithic_fused && ledger.plan.is_none() {
+                if let Some(ref tracker) = tracker_opt {
+                    for plan in tracker.captured_stage_plans() {
+                        if ledger.plan.is_none() {
+                            let _ = ledger.set_plan(plan.clone());
+                        }
                     }
                 }
-            }
-            for plan in &scanned.plans {
-                let is_new = ledger
-                    .plan
-                    .as_ref()
-                    .is_none_or(|existing| existing.plan_id != plan.plan_id);
-                if is_new {
-                    let _ = ledger.set_plan(plan.clone());
+                for plan in &scanned.plans {
+                    if ledger.plan.is_none() {
+                        let _ = ledger.set_plan(plan.clone());
+                    }
                 }
             }
 
@@ -3916,11 +3924,17 @@ impl ContextCheckpoint {
                         .stage_id
                         .clone()
                         .unwrap_or_else(|| call.task.id.clone());
+                    if ledger.plan.is_some() && ledger.stage_by_id(&sid).is_none() {
+                        continue;
+                    }
                     pending_checks.push((sid, call.task.clone(), call.candidate.clone()));
                 }
                 for entry in tracker.stage_verify_candidates() {
                     let sid = &entry.stage_id;
                     let cand = &entry.candidate;
+                    if ledger.plan.is_some() && ledger.stage_by_id(sid).is_none() {
+                        continue;
+                    }
                     let resolved_task = ledger
                         .stage_by_id(sid)
                         .map(|n| n.task.clone())
@@ -3944,14 +3958,17 @@ impl ContextCheckpoint {
                 }
             }
             for disk_cand in &scanned.candidates {
-                let resolved_task = disk_cand
-                    .manifest
-                    .as_ref()
-                    .map(TaskManifest::to_escalate_task)
+                if ledger.plan.is_some() && ledger.stage_by_id(&disk_cand.stage_id).is_none() {
+                    continue;
+                }
+                let resolved_task = ledger
+                    .stage_by_id(&disk_cand.stage_id)
+                    .map(|n| n.task.clone())
                     .or_else(|| {
-                        ledger
-                            .stage_by_id(&disk_cand.stage_id)
-                            .map(|n| n.task.clone())
+                        disk_cand
+                            .manifest
+                            .as_ref()
+                            .map(TaskManifest::to_escalate_task)
                     });
                 if let Some(task) = resolved_task {
                     pending_checks.push((
@@ -3965,7 +3982,8 @@ impl ContextCheckpoint {
             let mut seen_keys: HashSet<(String, String, String)> = HashSet::new();
             for (stage_id, task, candidate) in pending_checks {
                 let spec_hash = TaskManifest::from_escalate_task(&task).spec_blake3();
-                let cand_hash = canonical_blake3_hex(&candidate);
+                let norm_cand = normalize_candidate_compat(task.kind, &candidate);
+                let cand_hash = canonical_blake3_hex(&norm_cand);
                 if ledger.is_failed_candidate_hash(&cand_hash) {
                     continue;
                 }
@@ -3985,6 +4003,7 @@ impl ContextCheckpoint {
                     newly_verified_witnesses = newly_verified_witnesses.saturating_add(1);
                 }
             }
+            self.prune_witnesses_for_ledger(&ledger);
         }
 
         self.refresh_artifacts_on_disk(slot_dir);
@@ -6747,6 +6766,100 @@ mod tests {
             (ia, ib, ic, id),
             (Some(a), Some(b), Some(c), Some(d)) if a < b && b < c && c < d
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn wave26_prune_ghost_witnesses_and_block_zombie_plan_salvage() -> CtfResult<()> {
+        let dir = tempdir()?;
+        let slot_dir = dir.path().join("slot_0");
+        fs::create_dir_all(&slot_dir)?;
+
+        let active_plan: ctf_solver::escalate::StagePlan = serde_json::from_value(serde_json::json!({
+            "plan_id": "replan-active-5",
+            "stages": [{
+                "stage_id": "stage_1_active",
+                "label": "Active stage 1",
+                "depends_on": [],
+                "task": {
+                    "id": "stage_1_active",
+                    "kind": "partial_factor",
+                    "spec": {"n": 15}
+                }
+            }]
+        }))
+        .map_err(|e| CtfError::internal(e.to_string()))?;
+
+        let mut ledger = StageLedger::load_or_default(&slot_dir);
+        ledger.set_plan(active_plan)?;
+        ledger.save(&slot_dir)?;
+
+        let zombie_plan = serde_json::json!({
+            "plan_id": "zombie-old-plan",
+            "stages": [{
+                "stage_id": "subtask_old",
+                "label": "Old subtask",
+                "depends_on": [],
+                "task": {
+                    "id": "subtask_old",
+                    "kind": "partial_factor",
+                    "spec": {"n": 21}
+                }
+            }]
+        });
+        fs::write(
+            slot_dir.join("stage_plan.json"),
+            serde_json::to_string_pretty(&zombie_plan)
+                .map_err(|e| CtfError::internal(e.to_string()))?,
+        )?;
+
+        let make_w = |sid: &str| VerifiedStageWitness {
+            stage_id: sid.to_owned(),
+            task_id: sid.to_owned(),
+            verifier_kind: ctf_solver::escalate::VerifierKind::PartialFactor,
+            spec_blake3: format!("sp_{sid}"),
+            candidate_blake3: format!("cd_{sid}"),
+            checked_constraints: 1,
+            verdict_reason: String::from("ok"),
+            metrics: std::collections::BTreeMap::new(),
+            witness_relpath: format!("stages/{sid}/witness.json"),
+            summary: format!("{sid} ok"),
+            verified_at_unix: 1_700_000_000,
+            source_slot: Some(0),
+            instance_epoch_hash: None,
+            instance_bound: false,
+            exports_preview: None,
+            harness_relpath: None,
+        };
+
+        let mut cp = ContextCheckpoint::new(ChallengeId::from("44"), 1, 0);
+        let _ = cp.record_verified_witness(make_w("subtask_old"));
+        let _ = cp.record_verified_witness(make_w("test_fsm"));
+        let _ = cp.record_verified_witness(make_w("stage_1_active"));
+        assert_eq!(cp.verified_witnesses.len(), 3);
+
+        let _ = cp.salvage_uncommitted_workspace(&slot_dir, None, None, "wave26 salvage");
+        assert_eq!(cp.verified_witnesses.len(), 1);
+        assert_eq!(
+            cp.verified_witnesses.first().map(|w| w.stage_id.as_str()),
+            Some("stage_1_active")
+        );
+        let reloaded = StageLedger::load_or_default(&slot_dir);
+        assert_eq!(
+            reloaded.plan.as_ref().map(|p| p.plan_id.as_str()),
+            Some("replan-active-5")
+        );
+
+        let mut fused_ledger = reloaded;
+        fused_ledger.plan = None;
+        fused_ledger.active_stage_id = None;
+        fused_ledger.monolithic_fused = true;
+        fused_ledger.save(&slot_dir)?;
+        let _ = cp.salvage_uncommitted_workspace(&slot_dir, None, None, "wave26 fused salvage");
+        assert!(cp.verified_witnesses.is_empty());
+        let reloaded_fused = StageLedger::load_or_default(&slot_dir);
+        assert!(reloaded_fused.plan.is_none());
+        assert!(reloaded_fused.monolithic_fused);
         Ok(())
     }
 }
