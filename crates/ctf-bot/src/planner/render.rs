@@ -538,9 +538,23 @@ pub fn render_local_env_section(
         ));
     }
     if let Some(cb) = callback_clean {
-        lines.push(format!(
-            "- Local Loopback HTTP Listener: `{cb}` (local loopback verification endpoint for HTTP callback checks)."
-        ));
+        let ep_is_remote = epoch_clean.as_deref().is_some_and(|ep| {
+            let low = ep.to_ascii_lowercase();
+            !low.contains("127.0.0.1")
+                && !low.contains("localhost")
+                && !low.contains("[::1]")
+                && !low.contains("0.0.0.0")
+        });
+        let cb_is_loopback = cb.contains("127.0.0.1") || cb.contains("localhost");
+        if ep_is_remote && cb_is_loopback {
+            lines.push(format!(
+                "- Local Loopback HTTP Listener: `{cb}` (LOCAL-ONLY for local Docker/compose tests; UNREACHABLE from remote internet bots — NEVER send `127.0.0.1` to a remote target; use same-origin exfil or a public callback/tunnel such as `cloudflared` if installed)."
+            ));
+        } else {
+            lines.push(format!(
+                "- Local Loopback HTTP Listener: `{cb}` (local loopback verification endpoint for HTTP callback checks)."
+            ));
+        }
     }
     if let Some(ep) = epoch_clean {
         lines.push(format!(

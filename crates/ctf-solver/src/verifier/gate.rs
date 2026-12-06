@@ -460,12 +460,21 @@ fn build_cli_retry_args(hints: &[String], target_env: &BTreeMap<String, String>)
         .map(String::as_str)
         .filter(|s| !s.is_empty());
 
+    let use_ssl = target_env
+        .get("CTF_SSL")
+        .or_else(|| target_env.get("TARGET_SSL"))
+        .or_else(|| target_env.get("CTF_TLS"))
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+
     if hints.iter().any(|h| h == "pwn:REMOTE")
         && let (Some(h), Some(p)) = (host, port)
     {
         out.push(String::from("REMOTE"));
         out.push(format!("HOST={h}"));
         out.push(format!("PORT={p}"));
+        if use_ssl {
+            out.push(String::from("SSL=1"));
+        }
         return out;
     }
     if hints.iter().any(|h| h == "--url")
@@ -494,7 +503,157 @@ fn build_cli_retry_args(hints: &[String], target_env: &BTreeMap<String, String>)
         out.push(String::from("--port"));
         out.push(p.to_owned());
     }
+    if use_ssl && hints.iter().any(|h| h == "--ssl" || h == "--tls") {
+        out.push(String::from("--ssl"));
+    }
     out
+}
+
+fn is_loopback_host_str(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    clean.is_empty()
+        || clean == "localhost"
+        || clean == "::1"
+        || clean == "0.0.0.0"
+        || clean == "host.docker.internal"
+        || clean.starts_with("127.")
+        || clean.ends_with(".localhost")
+}
+
+fn is_remote_non_loopback_target(target_env: &BTreeMap<String, String>) -> bool {
+    if let Some(host) = target_env
+        .get("HOST")
+        .or_else(|| target_env.get("CTF_HOST"))
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return !is_loopback_host_str(host);
+    }
+    if let Some(url) = target_env
+        .get("TARGET_URL")
+        .or_else(|| target_env.get("CTF_TARGET_URL"))
+        .or_else(|| target_env.get("URL"))
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Some((_, rest)) = url.split_once("://")
+    {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host_port = authority.rsplit('@').next().unwrap_or(authority);
+        let host = if host_port.starts_with('[') {
+            host_port
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or("")
+        } else {
+            host_port.split(':').next().unwrap_or(host_port)
+        };
+        return !is_loopback_host_str(host);
+    }
+    false
+}
+
+fn sanitize_env_for_remote_stage3(target_env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    if !is_remote_non_loopback_target(target_env) {
+        let mut out = target_env.clone();
+        out.remove("LOCAL_CANARY_FLAG");
+        return out;
+    }
+    let mut out = BTreeMap::new();
+    for (k, v) in target_env {
+        if matches!(
+            k.as_str(),
+            "LOCAL_TARGET_URL" | "LOCAL_HOST" | "LOCAL_PORT" | "LOCAL_CANARY_FLAG"
+        ) {
+            continue;
+        }
+        if k == "CTF_CALLBACK_URL"
+            && (v.contains("127.0.0.1") || v.contains("localhost"))
+        {
+            continue;
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    out
+}
+
+fn harvest_handout_literal_flags(
+    challenge_dir: &Path,
+    compiled_regex: Option<&Regex>,
+) -> Vec<String> {
+    let mut forbidden = Vec::new();
+    let mut stack = vec![(challenge_dir.to_path_buf(), 0usize)];
+    let mut scanned = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 4 || scanned >= 24 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if scanned >= 24 {
+                break;
+            }
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if meta.is_dir() {
+                if !matches!(
+                    name.as_str(),
+                    "node_modules" | ".git" | "solver" | "writeup" | "dist" | "build" | "target"
+                ) {
+                    stack.push((path, depth.saturating_add(1)));
+                }
+                continue;
+            }
+            if !meta.is_file() || meta.len() == 0 || meta.len() > 32 * 1024 {
+                continue;
+            }
+            let interesting = matches!(
+                name.as_str(),
+                "dockerfile"
+                    | "docker-compose.yml"
+                    | "docker-compose.yaml"
+                    | "compose.yml"
+                    | "compose.yaml"
+                    | ".env"
+                    | "bot.js"
+                    | "server.js"
+                    | "app.py"
+                    | "main.py"
+                    | "start.sh"
+                    | "entrypoint.sh"
+            );
+            if !interesting {
+                continue;
+            }
+            scanned = scanned.saturating_add(1);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Some(re) = compiled_regex {
+                for m in re.find_iter(&text) {
+                    let s = m.as_str().trim();
+                    if !s.is_empty() && forbidden.len() < 16 && !forbidden.iter().any(|x| x == s) {
+                        forbidden.push(s.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    forbidden
 }
 
 fn stderr_suggests_missing_file_or_module(stderr: &str) -> bool {
@@ -523,6 +682,10 @@ fn output_suggests_transient_rate_or_port_error(stdout: &str, stderr: &str) -> b
             || low.contains("too many requests")
             || low.contains("address already in use")
             || low.contains("eaddrinuse")
+            || low.contains("no answer from")
+            || low.contains("could not connect to")
+            || low.contains("connection reset by peer")
+            || low.contains("temporary failure in name resolution")
     };
     check(stderr) || check(stdout)
 }
@@ -2112,6 +2275,13 @@ impl VerifierGate {
         let mut stage3_chdir_used: Option<PathBuf> = None;
         let mut stage3_cli_args_used: Vec<String> = Vec::new();
         let has_live_target = has_live_target_env(&self.config.target_env);
+        let is_remote_target = is_remote_non_loopback_target(&self.config.target_env);
+        let stage3_target_env = sanitize_env_for_remote_stage3(&self.config.target_env);
+        let handout_forbidden_flags = if is_remote_target {
+            harvest_handout_literal_flags(challenge_dir, compiled_regex.as_ref())
+        } else {
+            Vec::new()
+        };
         let has_explicit_remote_hint = audit.cli_arg_hints.iter().any(|h| {
             matches!(
                 h.as_str(),
@@ -2139,8 +2309,8 @@ impl VerifierGate {
                 (false, false) => "offline sandbox",
             };
             let mut current_cli_args =
-                if has_explicit_remote_hint && !self.config.target_env.is_empty() {
-                    build_cli_retry_args(&audit.cli_arg_hints, &self.config.target_env)
+                if has_explicit_remote_hint && !stage3_target_env.is_empty() {
+                    build_cli_retry_args(&audit.cli_arg_hints, &stage3_target_env)
                 } else {
                     Vec::new()
                 };
@@ -2149,7 +2319,7 @@ impl VerifierGate {
                     challenge_dir,
                     solver_path,
                     &SolverRunOptions {
-                        extra_env: &self.config.target_env,
+                        extra_env: &stage3_target_env,
                         share_network,
                         chdir_override: None,
                         cli_args: &current_cli_args,
@@ -2166,7 +2336,7 @@ impl VerifierGate {
                     .retry_with_artifact_subdirs(
                         challenge_dir,
                         solver_path,
-                        &self.config.target_env,
+                        &stage3_target_env,
                         share_network,
                         &current_cli_args,
                         None,
@@ -2187,7 +2357,7 @@ impl VerifierGate {
                             challenge_dir,
                             solver_path,
                             &SolverRunOptions {
-                                extra_env: &self.config.target_env,
+                                extra_env: &stage3_target_env,
                                 share_network,
                                 chdir_override: stage3_chdir_used.as_deref(),
                                 cli_args: &[],
@@ -2343,6 +2513,28 @@ impl VerifierGate {
                         &effective_allowed_prefixes,
                     );
 
+                    if run.success
+                        && let Some(ref found_flag) = matched
+                        && handout_forbidden_flags
+                            .iter()
+                            .any(|local_f| local_f.eq_ignore_ascii_case(found_flag))
+                    {
+                        stages.push(VerificationStageResult {
+                            stage: String::from(stage_name),
+                            status: VerificationStageStatus::Failed,
+                            detail: String::from(
+                                "reject=local_handout_flag_matched (solver printed default local flag from challenge handout instead of extracting live remote flag)",
+                            ),
+                        });
+                        return Ok(ctx.into_receipt(
+                            VerificationVerdict::RejectedCheat,
+                            None,
+                            false,
+                            audit.network_required,
+                            stages,
+                        ));
+                    }
+
                     if run.success && matched.is_some() {
                         recovered_flag = matched;
                         let cwd_note = stage3_chdir_used
@@ -2366,11 +2558,62 @@ impl VerifierGate {
                     } else {
                         let snippet =
                             format_failure_diagnostics(&run.stdout, &run.stderr, reject_reason);
+                        let mut local_passed_note = "";
+                        if is_remote_target
+                            && let Some(local_url) = self
+                                .config
+                                .target_env
+                                .get("LOCAL_TARGET_URL")
+                                .map(String::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        {
+                            let mut local_probe_env = BTreeMap::new();
+                            local_probe_env.insert(String::from("TARGET_URL"), local_url.to_owned());
+                            local_probe_env
+                                .insert(String::from("CTF_TARGET_URL"), local_url.to_owned());
+                            local_probe_env.insert(String::from("URL"), local_url.to_owned());
+                            if let Some(lh) = self.config.target_env.get("LOCAL_HOST") {
+                                local_probe_env.insert(String::from("HOST"), lh.clone());
+                                local_probe_env.insert(String::from("CTF_HOST"), lh.clone());
+                            }
+                            if let Some(lp) = self.config.target_env.get("LOCAL_PORT") {
+                                local_probe_env.insert(String::from("PORT"), lp.clone());
+                                local_probe_env.insert(String::from("CTF_PORT"), lp.clone());
+                            }
+                            if let Ok(local_run) = self
+                                .run_solver_process(
+                                    challenge_dir,
+                                    solver_path,
+                                    &SolverRunOptions {
+                                        extra_env: &local_probe_env,
+                                        share_network: true,
+                                        chdir_override: stage3_chdir_used.as_deref(),
+                                        cli_args: &[],
+                                        timeout_override_secs: Some(15),
+                                        already_isolated: false,
+                                    },
+                                )
+                                .await
+                                && local_run.success
+                            {
+                                let (local_match, _) = extract_verified_flag_from_stdout(
+                                    &local_run.stdout,
+                                    None,
+                                    compiled_regex.as_ref(),
+                                    generic_regex,
+                                    &effective_allowed_prefixes,
+                                );
+                                if local_match.is_some() {
+                                    local_passed_note = "; local_passed_remote_failed";
+                                }
+                            }
+                        }
                         stages.push(VerificationStageResult {
                             stage: String::from(stage_name),
                             status: VerificationStageStatus::Failed,
                             detail: format!(
-                                "{mode_label} run failed to reproduce flag (exit_ok={}){snippet}",
+                                "{mode_label} run failed to reproduce flag (exit_ok={}){local_passed_note}{snippet}",
                                 run.success
                             ),
                         });
@@ -2426,6 +2669,54 @@ impl VerifierGate {
         let skip_counterfactual_for_live_target = has_live_target
             && self.config.allow_network_execution
             && (self.config.authoritative_live_target || audit.network_required);
+        if is_remote_target
+            && self.config.enable_counterfactual_check
+            && let Some(ref flag_val) = recovered_flag
+        {
+            let mut dead_env = BTreeMap::new();
+            dead_env.insert(String::from("TARGET_URL"), String::from("http://127.0.0.1:9"));
+            dead_env.insert(
+                String::from("CTF_TARGET_URL"),
+                String::from("http://127.0.0.1:9"),
+            );
+            dead_env.insert(String::from("URL"), String::from("http://127.0.0.1:9"));
+            dead_env.insert(String::from("HOST"), String::from("127.0.0.1"));
+            dead_env.insert(String::from("CTF_HOST"), String::from("127.0.0.1"));
+            dead_env.insert(String::from("PORT"), String::from("9"));
+            dead_env.insert(String::from("CTF_PORT"), String::from("9"));
+            if let Ok(off_run) = self
+                .run_solver_process(
+                    challenge_dir,
+                    solver_path,
+                    &SolverRunOptions {
+                        extra_env: &dead_env,
+                        share_network: false,
+                        chdir_override: stage3_chdir_used.as_deref(),
+                        cli_args: &[],
+                        timeout_override_secs: Some(5),
+                        already_isolated: false,
+                    },
+                )
+                .await
+                && off_run.success
+                && off_run.stdout.contains(flag_val.as_str())
+            {
+                stages.push(VerificationStageResult {
+                    stage: String::from("stage_3b_remote_offline_counterfactual"),
+                    status: VerificationStageStatus::Failed,
+                    detail: String::from(
+                        "reject=counterfactual_offline_unchanged (solver reproduced identical flag with network disabled and dead target 127.0.0.1:9)",
+                    ),
+                });
+                return Ok(ctx.into_receipt(
+                    VerificationVerdict::RejectedCheat,
+                    None,
+                    false,
+                    audit.network_required,
+                    stages,
+                ));
+            }
+        }
         if self.config.enable_counterfactual_check
             && !will_run_canary
             && !audit.network_required

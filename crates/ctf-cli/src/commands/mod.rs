@@ -171,6 +171,11 @@ pub fn dispatch_sync_command(
         Command::Path { challenge, kind } => {
             contest::handle_path(&challenge, kind, global, config, sink)
         }
+        Command::Target {
+            action,
+            challenge,
+            endpoints,
+        } => contest::handle_target(&action, &challenge, &endpoints, global, config, sink),
         Command::Hoard {
             challenge,
             flag,

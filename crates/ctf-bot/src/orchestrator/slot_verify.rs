@@ -255,6 +255,10 @@ fn is_transient_verifier_env_error(text_lower: &str) -> bool {
         || text_lower.contains("bot is busy")
         || text_lower.contains("eaddrinuse")
         || text_lower.contains("address already in use")
+        || text_lower.contains("no answer from")
+        || text_lower.contains("could not connect to")
+        || text_lower.contains("connection reset by peer")
+        || text_lower.contains("temporary failure in name resolution")
 }
 
 pub(super) struct PostTurnVerifyInput<'a> {

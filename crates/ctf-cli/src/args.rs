@@ -541,6 +541,13 @@ pub enum BotAction {
             help = "Exclude challenges matching ID, slug, or name substring (repeatable or comma-separated)"
         )]
         exclude: Vec<String>,
+
+        #[arg(
+            long = "target",
+            value_name = "SPEC",
+            help = "Override live target URL or nc/ncat endpoint (repeatable for multi-endpoint challenges)"
+        )]
+        target: Vec<String>,
     },
 
     #[command(about = "Inspect bot orchestrator state, paired workers, and category telemetry")]
@@ -691,6 +698,18 @@ pub enum Command {
             help = "Which path to print (challenge, attachments, solver, worker, log, writeup, state)"
         )]
         kind: ChallengePathKind,
+    },
+
+    #[command(about = "Set, show, or clear live target URL(s) or nc/ncat endpoint(s) for a challenge")]
+    Target {
+        #[arg(help = "Action: set, show, clear")]
+        action: String,
+
+        #[arg(help = "Challenge ID, slug, or name")]
+        challenge: String,
+
+        #[arg(help = "One or more live target URLs or nc/ncat specs (for `set`)")]
+        endpoints: Vec<String>,
     },
 
     #[command(about = "Submit a flag to the remote CTF platform")]
@@ -878,6 +897,7 @@ impl Command {
             Self::Status { .. } => "status",
             Self::Info { .. } => "info",
             Self::Path { .. } => "path",
+            Self::Target { .. } => "target",
             Self::Submit { .. } => "submit",
             Self::Hoard { .. } => "hoard",
             Self::Watch { .. } => "watch",
@@ -950,6 +970,21 @@ impl fmt::Debug for Command {
                 .field("challenge", challenge)
                 .field("kind", kind)
                 .finish(),
+            Self::Target {
+                action,
+                challenge,
+                endpoints,
+            } => {
+                let redacted: Vec<String> = endpoints
+                    .iter()
+                    .map(|e| redact_url_credentials(e))
+                    .collect();
+                f.debug_struct("Target")
+                    .field("action", action)
+                    .field("challenge", challenge)
+                    .field("endpoints", &redacted)
+                    .finish()
+            }
             Self::Submit {
                 challenge,
                 flag: _,

@@ -237,6 +237,26 @@ impl WorkspaceDb {
         })
     }
 
+    pub fn set_connection_info(
+        &self,
+        challenge_id: &ChallengeId,
+        connection_info: Option<&str>,
+    ) -> CtfResult<bool> {
+        let cleaned = connection_info
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "UPDATE challenges SET connection_info = ?1, updated_at = ?2 WHERE id = ?3",
+            )
+            .map_err(map_db_err("preparing set_connection_info"))?;
+        let rows = stmt
+            .execute(params![cleaned, now_unix(), challenge_id.as_str()])
+            .map_err(map_db_err("updating challenge connection_info"))?;
+        Ok(rows > 0)
+    }
+
     pub fn record_triage(
         &self,
         challenge_id: &ChallengeId,

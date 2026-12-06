@@ -27,6 +27,7 @@ fn classify_runtime_tier(cli: &Cli) -> RuntimeTier {
             | Command::Status { .. }
             | Command::Info { .. }
             | Command::Path { .. }
+            | Command::Target { .. }
             | Command::Hoard { .. }
             | Command::Search { .. }
             | Command::Storage { .. }

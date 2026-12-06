@@ -995,6 +995,36 @@ pub fn collect_literal_urls(ch: &Challenge) -> Vec<String> {
     urls
 }
 
+pub fn apply_manual_target_overrides(
+    ch: &mut Challenge,
+    challenge_dir: &Path,
+    cli_targets: &[String],
+    literal_urls: &mut Vec<String>,
+) {
+    let mut active_specs: Vec<String> = cli_targets
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if active_specs.is_empty() {
+        active_specs = ctf_bot::orchestrator::load_manual_target_file_specs(challenge_dir);
+    }
+    if active_specs.is_empty() {
+        return;
+    }
+    let joined = active_specs.join("\n");
+    ch.connection_info = Some(joined.clone());
+    let mut manual_urls = Vec::new();
+    push_http_urls_from_text(ch, &joined, &mut manual_urls);
+    if !manual_urls.is_empty() {
+        for url in manual_urls.into_iter().rev() {
+            literal_urls.retain(|existing| !existing.eq_ignore_ascii_case(&url));
+            literal_urls.insert(0, url);
+        }
+    }
+}
+
 pub fn is_regular_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
 }

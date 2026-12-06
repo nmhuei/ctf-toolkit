@@ -87,6 +87,7 @@ pub struct BotRunCmd {
     pub decomposer_model: Option<String>,
     pub specialist_model: Option<String>,
     pub exclude: Vec<String>,
+    pub target: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1160,10 +1161,10 @@ pub async fn handle_bot_run(
 
     let mut triage_engine: Option<ctf_download::triage::AutoTriageEngine> = None;
     let mut work_items = Vec::with_capacity(targets.len());
-    for ch in targets {
+    for mut ch in targets {
         let challenge_dir = resolve_challenge_dir(&ws, &ch);
-        let cid_key = ch.id.as_str();
-        let mut triage = triages_map.get(cid_key).cloned();
+        let cid_key = ch.id.as_str().to_owned();
+        let mut triage = triages_map.get(cid_key.as_str()).cloned();
         if triage.is_none() {
             let challenge_subdir = challenge_dir.join("challenge");
             let challenge_files_dir = if is_regular_dir(&challenge_subdir) {
@@ -1183,14 +1184,20 @@ pub async fn handle_bot_run(
             }
         }
         let literal_files = collect_literal_files(&challenge_dir);
-        let literal_urls = collect_literal_urls(&ch);
+        let mut literal_urls = collect_literal_urls(&ch);
+        super::helpers::apply_manual_target_overrides(
+            &mut ch,
+            &challenge_dir,
+            &req.target,
+            &mut literal_urls,
+        );
         let own_findings = findings_map
-            .get(cid_key)
+            .get(cid_key.as_str())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let shared_findings = merge_shared_artifact_findings(&db, &ch.id, own_findings);
         let disproved_hypotheses = hypotheses_map
-            .get(cid_key)
+            .get(cid_key.as_str())
             .map(|list| extract_disproved_hypotheses(list))
             .unwrap_or_default();
         let raw_cat = if !ch.canonical_category.trim().is_empty() {

@@ -1,7 +1,10 @@
 use crate::args::{ChallengePathKind, GlobalOpts};
-use crate::bot::helpers::{collect_literal_files, resolve_challenge_dir};
+use crate::bot::helpers::{collect_literal_files, collect_literal_urls, resolve_challenge_dir};
 use ctf_bot::models::BotWorkspaceLayout;
-use ctf_bot::orchestrator::WorkerStatusSnapshot;
+use ctf_bot::orchestrator::{
+    ChallengeWorkItem, WorkerStatusSnapshot, extract_target_env, load_manual_target_file_specs,
+};
+use ctf_storage::atomic::{AtomicFile, MODE_DIR_PUBLIC, MODE_PUBLIC, ensure_dir_mode};
 use crate::boundary::{is_broken_pipe, race_with_cancel};
 use crate::commands::{require_workspace, validate_action, validate_http_url};
 use crate::i18n::{MsgKey, tr};
@@ -873,6 +876,153 @@ pub fn handle_path(
         OutputFormat::Plain | OutputFormat::Human => {
             sink.emit_plain_row(&[report.path.as_str()])
                 .map_err(|e| CtfError::io("write path", e))?;
+        }
+    }
+    Ok(ExitCode::Ok.as_i32())
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ChallengeTargetReport {
+    id: String,
+    name: String,
+    action: String,
+    connection_info: Option<String>,
+    url_file_path: String,
+    manual_file_specs: Vec<String>,
+    target_env: std::collections::BTreeMap<String, String>,
+}
+
+pub fn handle_target(
+    action: &str,
+    query: &str,
+    endpoints: &[String],
+    global: &GlobalOpts,
+    config: &AppConfig,
+    sink: &mut OutputSink,
+) -> CtfResult<i32> {
+    let act = action.trim().to_ascii_lowercase();
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err(CtfError::validation("challenge", "challenge cannot be empty"));
+    }
+    let ws = require_workspace(global, config)?;
+    let db = WorkspaceDb::open(&ws)?;
+    let mut ch = db.find_challenge(trimmed)?;
+    let challenge_dir = resolve_challenge_dir(&ws, &ch);
+    let url_file = challenge_dir.join("url.txt");
+
+    match act.as_str() {
+        "set" => {
+            let cleaned: Vec<String> = endpoints
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if cleaned.is_empty() {
+                return Err(CtfError::validation(
+                    "endpoints",
+                    "provide at least one target URL or nc/ncat endpoint",
+                ));
+            }
+            let joined = cleaned.join("\n");
+            db.set_connection_info(&ch.id, Some(&joined))?;
+            ch.connection_info = Some(joined.clone());
+            ensure_dir_mode(&challenge_dir, MODE_DIR_PUBLIC)?;
+            let mut body = joined;
+            body.push('\n');
+            AtomicFile::write_atomic(&url_file, body.as_bytes(), MODE_PUBLIC)?;
+        }
+        "clear" => {
+            db.set_connection_info(&ch.id, None)?;
+            ch.connection_info = None;
+            if url_file.is_file() {
+                let _ = std::fs::remove_file(&url_file);
+            }
+        }
+        "show" => {}
+        _ => {
+            return Err(CtfError::validation(
+                "action",
+                format!("unknown target action `{action}`; expected set, show, or clear"),
+            ));
+        }
+    }
+
+    let manual_file_specs = load_manual_target_file_specs(&challenge_dir);
+    let literal_urls = collect_literal_urls(&ch);
+    let probe_item = ChallengeWorkItem {
+        challenge: ch.clone(),
+        challenge_dir: challenge_dir.clone(),
+        triage: None,
+        literal_files: Vec::new(),
+        literal_urls,
+        shared_findings: Vec::new(),
+        disproved_hypotheses: Vec::new(),
+        playbook_md: None,
+        flag_format: None,
+        flag_regex: None,
+        solver_relpath: String::from("solve.py"),
+        score_inputs: ctf_solver::scheduler::TriageScoreInputs::default(),
+        mcp_token: String::new(),
+        mcp_secret: None,
+        initial_stage_plan: None,
+        initial_stage_witnesses: Vec::new(),
+    };
+    let target_env = extract_target_env(&probe_item);
+    let report = ChallengeTargetReport {
+        id: ch.id.as_str().to_owned(),
+        name: ch.name,
+        action: act,
+        connection_info: ch.connection_info,
+        url_file_path: url_file.display().to_string(),
+        manual_file_specs,
+        target_env,
+    };
+
+    match sink.format() {
+        OutputFormat::Json => {
+            sink.emit_json("target", &report)
+                .map_err(|e| CtfError::io("write json", e))?;
+        }
+        OutputFormat::Ndjson => {
+            sink.emit_ndjson_item(&report)
+                .map_err(|e| CtfError::io("write ndjson", e))?;
+        }
+        OutputFormat::Plain => {
+            for (k, v) in &report.target_env {
+                if !sink
+                    .emit_plain_row(&[k.as_str(), v.as_str()])
+                    .map_err(|e| CtfError::io("write plain", e))?
+                {
+                    break;
+                }
+            }
+        }
+        OutputFormat::Human => {
+            sink.emit_header("target", &report.name)
+                .map_err(|e| CtfError::io("write header", e))?;
+            let mut rows = vec![
+                vec![String::from("Action"), report.action.clone()],
+                vec![
+                    String::from("Connection"),
+                    report
+                        .connection_info
+                        .clone()
+                        .unwrap_or_else(|| String::from("-")),
+                ],
+                vec![String::from("url.txt"), report.url_file_path.clone()],
+            ];
+            for (k, v) in &report.target_env {
+                if matches!(
+                    k.as_str(),
+                    "TARGET_URL" | "CTF_SECONDARY_URL" | "HOST" | "PORT" | "CTF_SSL" | "CTF_PROTO"
+                ) {
+                    rows.push(vec![k.clone(), v.clone()]);
+                }
+            }
+            sink.emit_table(&["Field", "Value"], &rows)
+                .map_err(|e| CtfError::io("write target table", e))?;
         }
     }
     Ok(ExitCode::Ok.as_i32())
@@ -1891,6 +2041,133 @@ mod tests {
         assert!(bundle.challenge_dir_exists);
         assert!(bundle.solver_exists);
         assert!(bundle.solver_path.ends_with("web/X3Renderer/solver/solve.py"));
+        Ok(())
+    }
+
+    #[test]
+    fn wave30_target_set_dual_urls_and_ncat_ssl_work() -> CtfResult<()> {
+        let dir = tempfile::tempdir().map_err(|e| CtfError::io("tempdir", e))?;
+        let ws = dir.path();
+        let chall_rel = "web/X3Renderer";
+        let chall_dir = ws.join(chall_rel);
+        std::fs::create_dir_all(&chall_dir).map_err(|e| CtfError::io("mkdir chall", e))?;
+        let db = WorkspaceDb::open(ws)?;
+        let ch = Challenge {
+            id: ctf_core::models::ChallengeId::from("102"),
+            name: String::from("X3Renderer"),
+            category: String::from("web"),
+            canonical_category: String::from("web"),
+            local_dir: Some(String::from(chall_rel)),
+            ..Challenge::default()
+        };
+        db.upsert_challenge(&ch)?;
+
+        let global = GlobalOpts {
+            workspace: Some(ws.to_path_buf()),
+            output: Some(crate::args::OutputFormatArg::Json),
+            json: false,
+            ndjson: false,
+            plain: false,
+            color: crate::args::ColorArg::Never,
+            lang: None,
+            quiet: true,
+            verbose: 0,
+            insecure: false,
+            proxy: None,
+            theme: None,
+        };
+        let cfg = AppConfig::default();
+        let mut sink = OutputSink::new(
+            OutputFormat::Json,
+            anstream::ColorChoice::Never,
+            ctf_core::theme::lookup_palette("exodia"),
+            crate::i18n::Lang::En,
+            true,
+        );
+        let rc = handle_target(
+            "set",
+            "X3Renderer",
+            &[
+                String::from("https://bot.challs.example:1337/"),
+                String::from("https://app.challs.example:1337/"),
+            ],
+            &global,
+            &cfg,
+            &mut sink,
+        )?;
+        assert_eq!(rc, 0);
+        let url_txt = std::fs::read_to_string(chall_dir.join("url.txt"))
+            .map_err(|e| CtfError::io("read url.txt", e))?;
+        assert!(url_txt.contains("https://bot.challs.example:1337/"));
+        assert!(url_txt.contains("https://app.challs.example:1337/"));
+        let updated = db.find_challenge("X3Renderer")?;
+        let mut lurls = collect_literal_urls(&updated);
+        let mut ch_mut = updated.clone();
+        crate::bot::helpers::apply_manual_target_overrides(&mut ch_mut, &chall_dir, &[], &mut lurls);
+        let item = ChallengeWorkItem {
+            challenge: ch_mut,
+            challenge_dir: chall_dir.clone(),
+            triage: None,
+            literal_files: Vec::new(),
+            literal_urls: lurls,
+            shared_findings: Vec::new(),
+            disproved_hypotheses: Vec::new(),
+            playbook_md: None,
+            flag_format: None,
+            flag_regex: None,
+            solver_relpath: String::from("solve.py"),
+            score_inputs: ctf_solver::scheduler::TriageScoreInputs::default(),
+            mcp_token: String::new(),
+            mcp_secret: None,
+            initial_stage_plan: None,
+            initial_stage_witnesses: Vec::new(),
+        };
+        let env = extract_target_env(&item);
+        assert_eq!(
+            env.get("TARGET_URL").map(String::as_str),
+            Some("https://bot.challs.example:1337/")
+        );
+        assert_eq!(
+            env.get("CTF_SECONDARY_URL").map(String::as_str),
+            Some("https://app.challs.example:1337/")
+        );
+        assert_eq!(env.get("CTF_SSL").map(String::as_str), Some("1"));
+
+        let rc_ssl = handle_target(
+            "set",
+            "X3Renderer",
+            &[String::from("`ncat --ssl pwn.challs.example 31337`")],
+            &global,
+            &cfg,
+            &mut sink,
+        )?;
+        assert_eq!(rc_ssl, 0);
+        let updated_ssl = db.find_challenge("X3Renderer")?;
+        let item_ssl = ChallengeWorkItem {
+            challenge: updated_ssl,
+            challenge_dir: chall_dir,
+            triage: None,
+            literal_files: Vec::new(),
+            literal_urls: Vec::new(),
+            shared_findings: Vec::new(),
+            disproved_hypotheses: Vec::new(),
+            playbook_md: None,
+            flag_format: None,
+            flag_regex: None,
+            solver_relpath: String::from("solve.py"),
+            score_inputs: ctf_solver::scheduler::TriageScoreInputs::default(),
+            mcp_token: String::new(),
+            mcp_secret: None,
+            initial_stage_plan: None,
+            initial_stage_witnesses: Vec::new(),
+        };
+        let env_ssl = extract_target_env(&item_ssl);
+        assert_eq!(
+            env_ssl.get("HOST").map(String::as_str),
+            Some("pwn.challs.example")
+        );
+        assert_eq!(env_ssl.get("PORT").map(String::as_str), Some("31337"));
+        assert_eq!(env_ssl.get("CTF_SSL").map(String::as_str), Some("1"));
         Ok(())
     }
 }

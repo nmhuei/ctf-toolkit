@@ -88,7 +88,8 @@ pub use types::{
 pub use verification::{
     TARGET_ENDPOINT_HASH_ENV_KEY, TargetEndpointIdentity, compute_target_endpoint_identity,
     default_verifier_gate, extract_allowed_wrapper_prefixes, extract_target_env,
-    extract_target_endpoint_identity, has_authoritative_live_target,
+    extract_target_endpoint_identity, has_authoritative_live_target, is_loopback_target_host,
+    is_remote_non_loopback_env, load_manual_target_file_specs,
 };
 
 pub(super) const OUTER_SHUTDOWN_GRACE_MS: u64 = 5_000;
@@ -2155,7 +2156,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         let lease = Arc::new(RunLease::new());
         let race_cancel = cancel.child_token();
 
-        let enable_compose = challenge_verifier.config.allow_canary_compose;
+        let enable_compose = challenge_verifier.config.allow_canary_compose
+            || category_pre_analysis.verifier_hints.prefer_compose_canary;
         let enable_oob_callback = profile.category == "web"
             || category_pre_analysis.sub_archetypes.iter().any(|s| {
                 let low = s.to_ascii_lowercase();

@@ -1014,14 +1014,110 @@ fn is_ssh_prose_preposition(tok: &str) -> bool {
     )
 }
 
+fn mark_tls_env(env: &mut BTreeMap<String, String>) {
+    env.insert(String::from("CTF_SSL"), String::from("1"));
+    env.insert(String::from("TARGET_SSL"), String::from("1"));
+    env.insert(String::from("CTF_TLS"), String::from("1"));
+}
+
+pub fn is_loopback_target_host(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    clean.is_empty()
+        || clean == "localhost"
+        || clean == "::1"
+        || clean == "0.0.0.0"
+        || clean == "host.docker.internal"
+        || clean.starts_with("127.")
+        || clean.ends_with(".localhost")
+}
+
+pub fn is_remote_non_loopback_env(env: &BTreeMap<String, String>) -> bool {
+    if let Some(host) = env
+        .get("HOST")
+        .or_else(|| env.get("CTF_HOST"))
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return !is_loopback_target_host(host);
+    }
+    if let Some(url) = env
+        .get("TARGET_URL")
+        .or_else(|| env.get("CTF_TARGET_URL"))
+        .or_else(|| env.get("URL"))
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Some((host, _)) = parse_generic_url_host_port(url)
+    {
+        return !is_loopback_target_host(&host);
+    }
+    false
+}
+
+pub fn load_manual_target_file_specs(challenge_dir: &Path) -> Vec<String> {
+    let candidates = [
+        challenge_dir.join("url.txt"),
+        challenge_dir.join("challenge").join("url.txt"),
+        challenge_dir.join("server.md"),
+        challenge_dir.join("challenge").join("server.md"),
+    ];
+    let mut specs = Vec::new();
+    for path in candidates {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() == 0 || meta.len() > 4096
+        {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if !specs.iter().any(|existing: &String| existing == trimmed) {
+                specs.push(trimmed.to_owned());
+            }
+        }
+        if !specs.is_empty() {
+            break;
+        }
+    }
+    specs
+}
+
 fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
     let tokens: Vec<&str> = raw.split_whitespace().collect();
-    if let Some(url) = tokens
+    let http_urls: Vec<&str> = tokens
         .iter()
         .map(|tok| trim_url_delimiters(tok))
-        .find(|tok| strip_http_or_ws_scheme(tok).is_some() && !is_denylisted_url(tok))
-    {
-        insert_http_url_env(env, url);
+        .filter(|tok| strip_http_or_ws_scheme(tok).is_some() && !is_denylisted_url(tok))
+        .collect();
+    if let Some(&first_url) = http_urls.first() {
+        if !env.contains_key("TARGET_URL") {
+            insert_http_url_env(env, first_url);
+            let low = first_url.to_ascii_lowercase();
+            if low.starts_with("https://") || low.starts_with("wss://") {
+                mark_tls_env(env);
+            }
+        }
+        for &extra_url in http_urls.iter().skip(1) {
+            if env
+                .get("TARGET_URL")
+                .is_none_or(|primary| !primary.eq_ignore_ascii_case(extra_url))
+            {
+                env.entry(String::from("CTF_SECONDARY_URL"))
+                    .or_insert_with(|| extra_url.to_owned());
+            }
+        }
         return;
     }
 
@@ -1178,14 +1274,27 @@ fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
     }
 
     if !env.contains_key("HOST")
-        && let Some(cmd_idx) = tokens
-            .iter()
-            .position(|tok| tok.eq_ignore_ascii_case("socat"))
+        && let Some(cmd_idx) = tokens.iter().position(|tok| {
+            tok.trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | '(' | ')'))
+                .eq_ignore_ascii_case("socat")
+        })
     {
         for &tok in tokens.iter().skip(cmd_idx.saturating_add(1)) {
             if let Some((host, port)) = parse_socat_address_token(tok)
                 && !is_reference_or_file_host(&host)
             {
+                let upper_tok = tok.to_ascii_uppercase();
+                if upper_tok.contains("OPENSSL:")
+                    || upper_tok.contains("SSL:")
+                    || upper_tok.contains("TLS:")
+                {
+                    mark_tls_env(env);
+                } else if upper_tok.contains("UDP:")
+                    || upper_tok.contains("UDP4:")
+                    || upper_tok.contains("UDP6:")
+                {
+                    env.insert(String::from("CTF_PROTO"), String::from("udp"));
+                }
                 env.insert(String::from("HOST"), host);
                 env.insert(String::from("PORT"), port);
                 return;
@@ -1194,9 +1303,10 @@ fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
     }
 
     if !env.contains_key("HOST")
-        && let Some(cmd_idx) = tokens
-            .iter()
-            .position(|tok| tok.eq_ignore_ascii_case("openssl"))
+        && let Some(cmd_idx) = tokens.iter().position(|tok| {
+            tok.trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | '(' | ')'))
+                .eq_ignore_ascii_case("openssl")
+        })
     {
         let tail: Vec<&str> = tokens.iter().skip(cmd_idx.saturating_add(1)).copied().collect();
         for (i, &tok) in tail.iter().enumerate() {
@@ -1204,6 +1314,7 @@ fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
                 && let Some((host, port)) = parse_host_port_pair(after)
                 && !is_reference_or_file_host(&host)
             {
+                mark_tls_env(env);
                 env.insert(String::from("HOST"), host);
                 env.insert(String::from("PORT"), port);
                 return;
@@ -1213,6 +1324,7 @@ fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
                 && let Some((host, port)) = parse_host_port_pair(next_tok)
                 && !is_reference_or_file_host(&host)
             {
+                mark_tls_env(env);
                 env.insert(String::from("HOST"), host);
                 env.insert(String::from("PORT"), port);
                 return;
@@ -1221,25 +1333,56 @@ fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
     }
 
     if !env.contains_key("HOST")
-        && let Some(cmd_idx) = tokens
-            .iter()
-            .position(|tok| matches!(*tok, "nc" | "ncat" | "netcat" | "telnet"))
+        && let Some(cmd_idx) = tokens.iter().position(|tok| {
+            let clean = tok
+                .trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | '(' | ')'))
+                .to_ascii_lowercase();
+            matches!(clean.as_str(), "nc" | "ncat" | "netcat" | "telnet")
+        })
     {
         let mut positional: Vec<&str> = Vec::new();
         let mut skip_next = false;
-        for &tok in tokens.iter().skip(cmd_idx.saturating_add(1)) {
+        let mut saw_tls = false;
+        let mut saw_udp = false;
+        for &raw_tok in tokens.iter().skip(cmd_idx.saturating_add(1)) {
+            let tok = raw_tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '`'));
             if skip_next {
                 skip_next = false;
                 continue;
             }
-            if matches!(tok, "-p" | "-w" | "-i" | "-s" | "-x" | "-X") {
+            if matches!(
+                tok,
+                "-p" | "-w"
+                    | "-i"
+                    | "-s"
+                    | "-x"
+                    | "-X"
+                    | "--ssl-servername"
+                    | "--proxy"
+                    | "--proxy-auth"
+                    | "--proxy-type"
+            ) {
+                if tok == "--ssl-servername" {
+                    saw_tls = true;
+                }
                 skip_next = true;
+                continue;
+            }
+            if matches!(tok, "--ssl" | "--tls" | "--ssl-verify")
+                || tok.starts_with("--ssl-")
+                || tok.starts_with("--tls-")
+            {
+                saw_tls = true;
+                continue;
+            }
+            if matches!(tok, "-u" | "--udp") {
+                saw_udp = true;
                 continue;
             }
             if tok.starts_with('-') {
                 continue;
             }
-            positional.push(tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '`')));
+            positional.push(tok);
         }
         for pair in positional.windows(2) {
             if let (Some(&raw_host), Some(&raw_port)) = (pair.first(), pair.get(1))
@@ -1251,6 +1394,12 @@ fn parse_endpoint_spec_into_env(raw: &str, env: &mut BTreeMap<String, String>) {
                     && is_valid_hostname_syntax(host)
                     && !is_reference_or_file_host(host)
                 {
+                    if saw_tls {
+                        mark_tls_env(env);
+                    }
+                    if saw_udp {
+                        env.insert(String::from("CTF_PROTO"), String::from("udp"));
+                    }
                     env.insert(String::from("HOST"), host.to_owned());
                     env.insert(String::from("PORT"), port);
                     return;
@@ -1314,6 +1463,12 @@ pub fn has_authoritative_live_target(item: &ChallengeWorkItem) -> bool {
             return true;
         }
     }
+    for spec in load_manual_target_file_specs(&item.challenge_dir) {
+        parse_endpoint_spec_into_env(&spec, &mut probe);
+        if probe.contains_key("HOST") || probe.contains_key("TARGET_URL") {
+            return true;
+        }
+    }
     if let Some(conn) = item.challenge.connection_info.as_deref()
         && !is_stopped_container_stale_connection(item, conn)
     {
@@ -1327,9 +1482,38 @@ pub fn has_authoritative_live_target(item: &ChallengeWorkItem) -> bool {
 
 pub fn extract_target_env(item: &ChallengeWorkItem) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
+    let mut all_live_urls: Vec<String> = Vec::new();
+    let mut record_url = |u: &str| {
+        let clean = trim_url_delimiters(u.trim());
+        if strip_http_or_ws_scheme(clean).is_some()
+            && !is_attachment_download_url(item, clean)
+            && !is_denylisted_url(clean)
+            && all_live_urls.len() < 4
+            && !all_live_urls
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(clean))
+        {
+            all_live_urls.push(clean.to_owned());
+        }
+    };
 
     if let Some(endpoint) = running_container_endpoint(item) {
         parse_endpoint_spec_into_env(endpoint, &mut env);
+        for tok in endpoint.split_whitespace() {
+            record_url(tok);
+        }
+    }
+
+    let manual_specs = if running_container_endpoint(item).is_none() {
+        load_manual_target_file_specs(&item.challenge_dir)
+    } else {
+        Vec::new()
+    };
+    for spec in &manual_specs {
+        parse_endpoint_spec_into_env(spec, &mut env);
+        for tok in spec.split_whitespace() {
+            record_url(tok);
+        }
     }
 
     if !env.contains_key("HOST")
@@ -1338,25 +1522,45 @@ pub fn extract_target_env(item: &ChallengeWorkItem) -> BTreeMap<String, String> 
         && !is_stopped_container_stale_connection(item, conn)
     {
         parse_endpoint_spec_into_env(conn, &mut env);
+        for tok in conn.split_whitespace() {
+            record_url(tok);
+        }
     }
 
-    if running_container_endpoint(item).is_none()
-        && !env.contains_key("TARGET_URL")
-        && let Some(url) = item.literal_urls.iter().find(|u| {
-            let trimmed = trim_url_delimiters(u.trim());
-            strip_http_or_ws_scheme(trimmed).is_some()
-                && !is_attachment_download_url(item, trimmed)
-                && !is_denylisted_url(trimmed)
-        })
-    {
-        let clean_url = trim_url_delimiters(url.trim());
-        if env.contains_key("HOST") {
-            env.insert(String::from("TARGET_URL"), clean_url.to_owned());
-            env.entry(String::from("URL"))
-                .or_insert_with(|| clean_url.to_owned());
-        } else {
-            insert_http_url_env(&mut env, clean_url);
+    if running_container_endpoint(item).is_none() {
+        for url in &item.literal_urls {
+            record_url(url);
         }
+        if !env.contains_key("TARGET_URL")
+            && let Some(first_url) = all_live_urls.first()
+        {
+            if env.contains_key("HOST") {
+                env.insert(String::from("TARGET_URL"), first_url.clone());
+                env.entry(String::from("URL"))
+                    .or_insert_with(|| first_url.clone());
+            } else {
+                insert_http_url_env(&mut env, first_url);
+            }
+            let low = first_url.to_ascii_lowercase();
+            if low.starts_with("https://") || low.starts_with("wss://") {
+                mark_tls_env(&mut env);
+            }
+        }
+    }
+
+    if let Some(primary) = env.get("TARGET_URL").cloned() {
+        for extra in &all_live_urls {
+            if !extra.eq_ignore_ascii_case(&primary) {
+                env.entry(String::from("CTF_SECONDARY_URL"))
+                    .or_insert_with(|| extra.clone());
+                break;
+            }
+        }
+    }
+    if all_live_urls.len() >= 2
+        && let Ok(joined) = serde_json::to_string(&all_live_urls)
+    {
+        env.insert(String::from("CTF_TARGET_URLS"), joined);
     }
 
     if let Some(host) = env.get("HOST").cloned() {

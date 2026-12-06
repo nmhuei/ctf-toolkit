@@ -1134,9 +1134,7 @@ impl WorkspaceMcpBackend {
         let flag_regex = self.workspace_flag_regex(&req.challenge_id);
         let allowed_wrapper_prefixes = self.allowed_wrapper_prefixes(&req.challenge_id);
 
-        let (target_env, has_live) = if is_full
-            && let Some(ch) = self.get_challenge(&req.challenge_id)
-        {
+        let (target_env, has_live) = if let Some(ch) = self.get_challenge(&req.challenge_id) {
             let literal_urls = collect_literal_urls(&ch);
             let work_item = ChallengeWorkItem {
                 challenge: ch,
@@ -1157,7 +1155,12 @@ impl WorkspaceMcpBackend {
                 initial_stage_witnesses: Vec::new(),
             };
             let env = extract_target_env(&work_item);
-            let live = has_authoritative_live_target(&work_item);
+            let live = has_authoritative_live_target(&work_item)
+                || env
+                    .get("TARGET_URL")
+                    .is_some_and(|v| !v.trim().is_empty())
+                || (env.get("HOST").is_some_and(|v| !v.trim().is_empty())
+                    && env.get("PORT").is_some_and(|v| !v.trim().is_empty()));
             (env, live)
         } else {
             (BTreeMap::new(), false)
@@ -1168,11 +1171,11 @@ impl WorkspaceMcpBackend {
             flag_regex,
             allowed_wrapper_prefixes,
             allow_canary_compose: is_full,
-            allow_network_execution: is_full && has_live,
+            allow_network_execution: has_live,
             target_env,
             enable_counterfactual_check: is_full,
             isolated_dir_only: !is_full,
-            authoritative_live_target: is_full && has_live,
+            authoritative_live_target: has_live,
             ..VerifierGateConfig::default()
         });
         Ok((gate, verify_mode, normalized))

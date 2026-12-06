@@ -73,7 +73,8 @@ use super::types::{
 use super::verification::{
     TargetEndpointIdentity, compute_target_endpoint_identity, extract_allowed_wrapper_prefixes,
     extract_target_env, format_verifier_failed_stages, has_authoritative_live_target,
-    promote_verified_solver, redact_receipt_for_disk, stage_solver_for_verification,
+    is_remote_non_loopback_env, promote_verified_solver, redact_receipt_for_disk,
+    stage_solver_for_verification,
 };
 use super::{
     AgyBotOrchestrator, BREAKER_BASE_BACKOFF_SECS, LiveSubmitVerdict, MAX_LIVE_SUBMIT_REJECTIONS,
@@ -187,6 +188,7 @@ fn build_turn_extra_env(
             .is_some_and(|v| !v.trim().is_empty())
         || (env.get("HOST").is_some_and(|v| !v.trim().is_empty())
             && env.get("PORT").is_some_and(|v| !v.trim().is_empty()));
+    let remote_non_loopback = is_remote_non_loopback_env(&env);
 
     if let Some(lease) = local_env {
         for (k, v) in lease.target_env() {
@@ -194,29 +196,36 @@ fn build_turn_extra_env(
                 continue;
             }
             match k.as_str() {
-                "TARGET_URL" => {
+                "LOCAL_CANARY_FLAG" => {}
+                "TARGET_URL" | "CTF_TARGET_URL" | "URL" | "CTF_URL" => {
                     env.entry(String::from("LOCAL_TARGET_URL"))
                         .or_insert_with(|| v.clone());
                     if !has_remote_target {
                         env.entry(k).or_insert(v);
                     }
                 }
-                "HOST" | "TARGET_HOST" => {
+                "HOST" | "CTF_HOST" | "TARGET_HOST" => {
                     env.entry(String::from("LOCAL_HOST"))
                         .or_insert_with(|| v.clone());
                     if !has_remote_target {
                         env.entry(k).or_insert(v);
                     }
                 }
-                "PORT" | "TARGET_PORT" => {
+                "PORT" | "CTF_PORT" | "TARGET_PORT" => {
                     env.entry(String::from("LOCAL_PORT"))
                         .or_insert_with(|| v.clone());
                     if !has_remote_target {
                         env.entry(k).or_insert(v);
                     }
                 }
+                "CTF_SSL" | "TARGET_SSL" | "CTF_TLS" | "USE_SSL" | "CTF_PROTO"
+                | "CTF_SECONDARY_URL" | "CTF_TARGET_URLS" => {
+                    if !has_remote_target {
+                        env.entry(k).or_insert(v);
+                    }
+                }
                 _ => {
-                    env.insert(k, v);
+                    env.entry(k).or_insert(v);
                 }
             }
         }
@@ -233,8 +242,15 @@ fn build_turn_extra_env(
             }
         }
         if let Some(cb_url) = lease.callback_url().map(str::trim).filter(|s| !s.is_empty()) {
-            env.entry(String::from("CTF_CALLBACK_URL"))
+            env.entry(String::from("CTF_LOCAL_CALLBACK_URL"))
                 .or_insert_with(|| cb_url.to_owned());
+            if remote_non_loopback {
+                env.entry(String::from("CTF_CALLBACK_REACHABILITY"))
+                    .or_insert_with(|| String::from("loopback_only"));
+            } else {
+                env.entry(String::from("CTF_CALLBACK_URL"))
+                    .or_insert_with(|| cb_url.to_owned());
+            }
         }
         if let Some(cb_port) = lease.callback_port() {
             env.entry(String::from("CTF_CALLBACK_PORT"))
