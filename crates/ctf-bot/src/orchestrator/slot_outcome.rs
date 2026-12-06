@@ -1295,7 +1295,11 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                             });
                         }
                     }
-                    if let Some(ref stalled_plan) = state.stage_ledger.plan {
+                    let all_stages_verified = state.stage_ledger.all_verified()
+                        || matches!(state.fsm.stage_phase(), StagePhase::Integrate { .. });
+                    if !all_stages_verified
+                        && let Some(ref stalled_plan) = state.stage_ledger.plan
+                    {
                         let surfaces: BTreeSet<String> = state
                             .checkpoint
                             .files_inspected
@@ -1352,11 +1356,29 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                 | AgyTurnOutcome::TransientApiError { .. }
                                 | AgyTurnOutcome::Interrupted { .. }
                         );
-                    let mut skip_formalizer_after_replan = false;
+                    let mut skip_formalizer_after_replan = all_stages_verified;
+                    if all_stages_verified {
+                        let verified_n = state.stage_ledger.active_plan_verified_count();
+                        state.pending_veto_pin = Some(format!(
+                            "All {verified_n} DAG stages are already verified. Do not re-plan or re-derive verified stages; reuse their verified exports directly, diagnose why final solve.py integration stalled ({reason}), update scratch/STATE.md, and converge into standalone solve.py."
+                        ));
+                        append_scrubbed_live_log(
+                            &ctx.live_log_path,
+                            &format!(
+                                "slot_{} outer_replan_preserved_integrate_witnesses verified={} phase={}",
+                                ctx.slot_index,
+                                verified_n,
+                                state.fsm.stage_phase().as_label()
+                            ),
+                            ctx.compiled_flag_regex.as_ref(),
+                            None,
+                        );
+                    }
                     let current_replans = state
                         .stage_ledger
                         .formalizer_refinement_count("decomposer_replan");
                     if outcome_allows_replan
+                        && !all_stages_verified
                         && self.config.enable_task_decomposer
                         && current_replans < MAX_DECOMPOSER_REPLANS
                     {

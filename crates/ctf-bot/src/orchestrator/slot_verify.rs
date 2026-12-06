@@ -2391,7 +2391,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                     state,
                                 )
                                 .await;
-                                if let Some(ref stalled_plan) = state.stage_ledger.plan {
+                                if !state.stage_ledger.all_verified()
+                                    && let Some(ref stalled_plan) = state.stage_ledger.plan
+                                {
                                     let surfaces: BTreeSet<String> = state
                                         .checkpoint
                                         .files_inspected
