@@ -1,0 +1,81 @@
+key = "asisctf"
+display_name = "ASIS CTF"
+throttle_secs = 2.0
+html_markers = [
+    "asisctf",
+    "asis ctf",
+    "alpineInstance()",
+    "/challenges/answer",
+    "/challenges/list",
+]
+cookie_hints = [
+    "asis_ctf_quals_2026_session",
+    "asis_ctf_session",
+    "remember_web",
+]
+url_patterns = []
+
+[capabilities]
+dynamic_container = false
+scoreboard = true
+rules_via_api = false
+notices = false
+register = false
+
+[default_headers]
+Accept = "application/json"
+X-Requested-With = "XMLHttpRequest"
+
+[csrf_from_cookie]
+cookie_name = "XSRF-TOKEN"
+header_name = "X-XSRF-TOKEN"
+url_decode = true
+
+[probe]
+path = "/challenges/list"
+expect_json_array = true
+required_item_keys = ["id", "name"]
+allowed_statuses = [200]
+
+[endpoints]
+auth_check = "/challenges/list"
+challenges = "/challenges/list"
+submit = "/challenges/answer"
+scoreboard = "/scoreboard"
+rules = "/rules"
+
+[mapping]
+challenges_root = ""
+id = "id"
+name = "name"
+category = "categories.0.name"
+tags = "categories.*.name"
+points = "coalesce(dynamic_points, rewardable_dynamic_points, points)"
+description = "description"
+solved = "SolvedByCurrentTeam"
+solves_count = "solves_count"
+extract_links_from_description = true
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "answer"
+id_param = "id"
+id_as_int = true
+success_http_statuses = [200]
+incorrect_http_statuses = [422]
+message_expr = "coalesce(errors.answer.0, message)"
+
+[scoreboard]
+mode = "html_table"
+table_selector = "table"
+row_selector = "tr"
+skip_header_rows = 1
+rank_col = 0
+team_col = 1
+score_col = 2
+me_row_class = "bg-theme-3"
+
+[rules]
+mode = "html"
+selector = "main, body"

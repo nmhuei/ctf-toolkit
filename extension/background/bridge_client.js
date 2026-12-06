@@ -1,10 +1,10 @@
 /**
- * Bridge Client: Manages WebSocket connection to local CLI server (ws://127.0.0.1:18888/ws)
+ * Bridge Client: Manages WebSocket connection to local CLI server (ws://127.0.0.1:18765/ws)
  * and executes fetch() requests within the browser context.
  */
 
 export class BridgeClient {
-  constructor(port = 18888) {
+  constructor(port = 18765) {
     this.port = port;
     this.ws = null;
     this.connected = false;

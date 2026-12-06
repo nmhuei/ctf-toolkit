@@ -1,0 +1,31 @@
+[package]
+name = "ctf-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ctf-core.workspace = true
+ctf-net.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+url.workspace = true
+http.workspace = true
+bytes.workspace = true
+regex.workspace = true
+chrono.workspace = true
+scraper.workspace = true
+psl.workspace = true
+rayon.workspace = true
+x25519-dalek.workspace = true
+aes-gcm.workspace = true
+sha2.workspace = true
+base64.workspace = true
+hex.workspace = true

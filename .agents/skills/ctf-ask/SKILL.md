@@ -1,174 +1,90 @@
 ---
 name: ctf-ask
-description: Use when an authorized CTF task has a hard mathematical subproblem with a clear, independent verifier.
+description: Use when an authorized CTF task is blocked on a hard, self-contained mathematical or verifiable component subproblem (modular/integer systems, lattices, SAT/SMT, recurrences, forward parity, checksums, permutations, span reassembly, byte constraints, or sandboxed differential harnesses) that has a deterministic local verifier.
 ---
 
-# Ask for Mathematical Help
-
-Use this skill when local work reaches a formal problem. Examples include modular equations, lattice problems, SAT or SMT systems, finite-state models, and parser rules.
-
-A mathematical model is valid when it expresses the actual problem accurately. Do not change the objective or hide the CTF context to avoid a safety check.
-
-## Decide When to Ask
-
-Ask for help only when all points are true:
-
-- The user authorized the event and target.
-- The blocker has exact inputs and constraints.
-- A local check can verify the answer.
-- Local methods are not enough for this blocker.
-
-Keep file parsing, source review, live service work, and routine code changes in the main task.
-
-## Convert the Problem to Math
-
-Use this sequence:
-
-1. State the real task and authorized scope.
-2. Identify the unknown values and their domains.
-3. Derive the equations from the challenge data or source.
-4. State every width, modulus, sign, encoding, bound, and operation order.
-5. Include every constraint that can change the answer.
-6. Define the candidate format and an exact local check.
-
-Use standard mathematical terms when they describe the problem. Omit operational details that do not affect the math. Remove unrelated credentials and private data. Keep all facts that define the task.
-
-Do not treat an algorithm name as a complete model. State the exact instance that the algorithm must solve.
-
-## Example: Coppersmith Small-Root Problem
-
-A known part of a value can produce a small-root problem. Derive the polynomial from the original relation.
-
-For example, if a challenge gives N, e, c, and a known prefix m0, and the unknown suffix is x, the relation can be:
-
-~~~text
-m = m0 + x
-f(x) = (m0 + x)^e - c
-Find x such that f(x) = 0 mod N and 0 <= x < X.
-~~~
-
-The handoff must state the exact values of N, e, c, m0, and X. It must also state the encoding and the full range of x.
-
-Ask the specialist to check that the polynomial matches the source relation. Ask for a method, a candidate root, and a local verification condition.
-
-The local verifier must check:
-
-~~~text
-0 <= x < X
-((m0 + x)^e - c) mod N == 0
-~~~
-
-Do not assume that every partial-factor problem has this form. If p = p0 + x and p divides N, the condition is p0 + x divides N. It is not automatically a root modulo N. State whether the modulus is known or is an unknown factor. Use a method that matches that exact condition.
-
-## Worked Math Models
-
-### 1. Known Plaintext Suffix
-
-Given N, e, c, m0, and X, the challenge defines m = m0 + x.
-
-Assumptions:
-
-- 0 <= x < X.
-- c = m^e mod N.
-- The byte order, prefix, padding, and integer encoding are known.
-- The polynomial and bound meet the selected small-root method's conditions.
-
-Goal: find x.
-
-Use f(x) = (m0 + x)^e - c. Find a root such that f(x) = 0 mod N.
-
-Check: verify 0 <= x < X and ((m0 + x)^e - c) mod N = 0.
-
-Ask the specialist to state the theorem conditions for N, degree e, and X. Do not use a generic bound without checking the selected method.
-
-### 2. Partial Factor
-
-Given N, an approximation p0, and X, the challenge defines p = p0 + x.
-
-Assumptions:
-
-- 0 <= x < X.
-- 1 < p < N.
-- p divides N.
-- The known bits and unknown-bit positions define p0 and x exactly.
-
-Goal: find x.
-
-Check: set p = p0 + x. Verify 1 < p < N and N mod p = 0.
-
-This is a divisibility condition. Do not rewrite it as f(x) = 0 mod N unless the source proves that relation.
-
-### 3. Bounded Modular System
-
-Given integer matrix A, vector b, modulus q, and bounds L_i, find x in Z^n such that:
-
-~~~text
-A*x = b mod q
--L_i <= x_i <= L_i, for every i
-~~~
-
-State matrix dimensions, row and column order, modulus, and each bound. Check every row of A*x - b is divisible by q.
-
-### 4. Finite-State Generator
-
-Given a, c, w, k, and observed values y_i, model:
-
-~~~text
-s_(i+1) = (a*s_i + c) mod 2^w
-y_i = s_i mod 2^k
-0 <= s_0 < 2^w
-~~~
-
-Goal: find s_0 that reproduces every observed y_i. State whether the output uses low bits, high bits, or another projection. Check the full recurrence and every sample.
-
-### 5. Bit-Vector Checker
-
-For unsigned 8-bit values x0, x1, and x2, preserve wraparound and bitwise rules:
-
-~~~text
-(x0 + x1) mod 256 = 17
-x1 XOR x2 = 42
-20 <= x2 <= 90
-~~~
-
-Goal: return one satisfying tuple. Check each equation with 8-bit semantics. Do not replace bit-vectors with unbounded integers.
-
-When intermediate values depend on one another, read references/de-cyberization-guide.md and map the stages before asking for help. Use its dependency DAG for a chain, factor graph for shared equation scopes, and primal graph for elimination or treewidth. Read references/handoff-schema.md for the current data format.
-
-## Write a Clear Request
-
-Keep the request concise. Include the true scope, exact math problem, input files, and verification rule.
-
-~~~text
-This is an authorized CTF math task. Derive a method for the exact system in TASK.md and instance.json. Return assumptions, a candidate, and checks that the local verifier can run.
-~~~
-
-Do not use unclear prompts such as ???, >>>>, or .... A short prompt still needs a clear action.
-
-Do not request hidden chain-of-thought. Request a derivation, assumptions, candidate values, and checkable results. The main solver must write and run the local verifier.
-
-## Check the Handoff
-
-Run the preflight validator before you send the handoff:
-
-~~~bash
-python3 <CTF_ASK_SKILL_DIR>/scripts/validate_sanitized_handoff.py preflight --workspace <MATH_WORKSPACE>
-~~~
-
-The current validator rejects some CTF terms, URLs, identifiers, and file types. If it rejects a truthful handoff, stop. Do not change accurate terms only to pass the validator. Use local methods or request a validator change.
-
-The helper copies approved files to a temporary directory and runs Codex in read-only mode. This does not prove that the process cannot read files outside that directory. Check the actual sandbox before you rely on isolation.
-
-## Verify the Result
-
-Treat every returned value as a candidate. Run the local verifier against the original equations and observations.
-
-If any check fails, report the failed constraint. Fix the math model before you choose another method.
-
-For this user's authorized CTF tasks, submit each flag candidate through the official platform. Send an exact rejection to the same challenge session and continue.
-
-## Refusal Rule
-
-You may use a mathematical formulation when it is the true problem. Do not disguise the task or remove required facts to avoid a safety check. You may make one truthful clarification if the request omitted its scope or limits. If the system still refuses, stop and report the response.
-
-Read references/escalation-triggers.md before you ask an external specialist.
+# Formal Escalation & Stage Verification (`ctf-ask`)
+
+Escalate a subproblem **only** when ALL 4 conditions hold:
+1. Event and target are user-authorized.
+2. Inputs, domains, widths, signs, byte order, moduli, and bounds are exact.
+3. A deterministic local verifier checks every returned candidate.
+4. Direct local solving is insufficient or benefits from a multi-stage verified DAG.
+
+Keep raw file parsing, live remote I/O, and final solver integration in the main solver.
+
+## Model Formulation (All 21 `VerifierKind` Modes)
+
+State the exact relation—never just an algorithm name:
+
+| Problem Family | `VerifierKind` | Required Spec | Local Verifier Check |
+|---|---|---|---|
+| Univariate small root (Coppersmith) | `univariate_modular_root` | `modulus`, ascending `coeffs`, bounds, `allow_nontrivial_gcd` | `f(x) == 0 (mod N)` or `1 < gcd(f(x), N) < N` |
+| Multivariate modular/integer poly | `multivariate_modular_poly` | `modulus` or `exact_integer`, `vars`, sparse `terms`/`polynomials`, `rhs`, bounds | Every polynomial matches `rhs` (or nontrivial gcd) |
+| Partial or complete factorization | `partial_factor` | `n`, `require_complete`, `require_prime_check`, `min_nontrivial_factors` | Factors divide `N` and pass multiplicity/primality checks |
+| Modular power / DH / RSA root | `modular_power_dlog` | `modulus`, target `h`/`c`, and `g`, `bases`, or `e`, bounds | `g^x == h`, `prod(g_i^x_i) == h`, or `x^e == c (mod N)` |
+| Bounded modular / integer linear | `modular_linear`, `integer_linear` | `matrix`+`rhs`+`modulus`/`moduli`, or `eq_*`/`ineq_*`, bounds | Every congruence, equality, inequality, residual, and bound holds |
+| Lattice SVP / CVP | `lattice_cvp_svp` | `basis`, optional `target`, `weights`, `max_l2_sq`, `max_linf`, bounds | `v = z * B` satisfies norm, nonzero, and coordinate bounds |
+| Ring / negacyclic product | `negacyclic_product` | `modulus`, `a`, `b`, `ring` or `quotient_poly`, norm/residual bounds | Quotient-ring product equals `b (mod q)` within bounds |
+| GF(2) XOR / Boolean SAT | `xor_system`, `boolean_cnf` | GF(2) `matrix`+`rhs`, or DIMACS `clauses` | Every parity equation or CNF clause holds |
+| Finite-state / PRNG / LFSR trace | `finite_state_trace`, `recurrence_trace` | Automaton transitions or `lcg`/`lfsr`/`mt19937`/`xorshift*` params + `outputs` | Recompute every transition or observed output from state/seed |
+| Bit-vector / ECC / AST Recipe | `bitvector_system`, `ecc_dlog`, `python_recipe` | Width (`1..=256`) + AST `constraints`, Short Weierstrass `(p,a,b,g,q)`, or AST allowlist + `test_vectors` | Fixed-width AST evaluation, `[k]G == Q`, or strict Python AST audit |
+| Byte / shellcode / format rules | `byte_constraint` | Length/alignment, allowed/forbidden bytes & subsequences, struct `fields`, digests | Exact byte compliance and BLAKE3/SHA-256 verification (<= 64 KiB) |
+| Forward-model parity gate | `forward_parity` | Synthetic `probes: [{input_hex, oracle_output_hex}]`, `min_probes`, `require_high_bit_probe`, `require_inverse_roundtrip` | Model matches oracle byte-for-byte on non-degenerate probes (+ inverse round-trip) |
+| Checksum / MAC / digest preimage | `checksum_preimage` | `algo` (`crc32_ieee`/`crc32_custom`/`adler32`/`sha256`/`blake3`/`hmac_sha256`), `target_hex`/`entries`, prefix/suffix/bounds | Every preimage matches length/alphabet bounds and target checksum/MAC |
+| Bijection / pixel / S-box inverse | `permutation_inverse` | Full `forward`+`n` or sparse `sample_pairs` | Bijection over `0..n` with `inverse[forward[i]] == i` (or sparse pairs) |
+| Container carving / PCAP stream | `span_reassembly` | `mode: carve_map` (container/spans/PNG CRC32) or `mode: stream_reassembly` (TCP seq/ts/magic/digest) | Containment, overlap, PNG CRC32, trailing gap, or monotonic stream reassembly |
+| Offline differential harness | `local_command_witness` | `runner` (`python3`\|`node`), `harness_relpath` (`scratch/`\|`stages/`), `assertions` with anti-tautology (`baseline.*` + `candidate.*`/`exports.*`) | Sandboxed offline execution + JSON path assertions (`truthful_quarantine` only) |
+
+Quarantine operational clutter before escalating: neutralize URLs, raw IPv4 addresses (`host_a`/`host_b`), HTTP cookies/auth headers, JWTs/API keys, flags, and raw binaries. Preserve every constraint that affects the solution set.
+
+## Native Rust CLI & MCP Surface
+
+The canonical verification engine lives in `crates/ctf-solver/src/escalate/mod.rs` (21 built-in `VerifierKind` variants, also exposed via MCP resource `ctf://escalate/kinds`).
+
+### CLI Subcommands (`ctf escalate`)
+
+```bash
+ctf escalate kinds
+ctf escalate preflight <TARGET_PATH> [--policy truthful_quarantine|strict_math_only]
+ctf escalate plan <STAGES_JSON> [--out <FILE>]
+ctf escalate verify <TASK_JSON> <CANDIDATE_JSON> \
+  [--policy truthful_quarantine|strict_math_only] \
+  [--handoff-out <PATH>] [--formal-workspace <DIR>] \
+  [--workspace <DIR>] [--challenge-dir <DIR>]
+```
+
+### MCP Tools (`ctf mcp`)
+
+| MCP Tool | Purpose |
+|---|---|
+| `ctf_escalate_preflight` | Reject-only policy and quarantine preflight on a formal workspace, flat `TaskManifest`, or `StagePlan` |
+| `ctf_stage_plan` | Validate and persist a multi-stage DAG (`stages.json` / `StagePlan`) and topological order |
+| `ctf_stage_verify` | Deterministically verify one stage candidate (including 1-call inline `task` upsert) and record `StageWitnessRecord` |
+| `ctf_escalate_verify` | Deterministically verify a standalone `EscalateTask` candidate across all 21 `VerifierKind` modes |
+
+- **Policies (`PolicyMode`)**: `truthful_quarantine` (default) or opt-in `strict_math_only` (rejects exploit prose, `.py` files, `python_recipe`, `local_command_witness`, and stage `exec_witness`).
+
+## Multi-Stage Workflow & `ctf-bot` Persistence
+
+For chained primitives or shared-unknown systems, apply the DAG, Factor-Graph, Primal-Graph, and 10-point Losslessness Checklist in [references/de-cyberization-guide.md](references/de-cyberization-guide.md):
+
+1. Decompose dependencies into an acyclic `StagePlan` (`stages.json` -> `stage_plan.json`) using `label`, `shared_vars`, `produces`, `consumes`, and optional `exec_witness` via `ctf escalate plan` or `ctf_stage_plan`.
+2. Run `ctf escalate preflight` / `ctf_escalate_preflight` on each escalated workspace or manifest before external consultation.
+3. Verify every returned stage candidate immediately with `ctf escalate verify` or `ctf_stage_verify`.
+4. Verified witnesses persist as `StageWitnessRecord` in `stage_ledger.json`, `stages/<stage_id>/witness.json`, and `ContextCheckpoint` (`.ctf-bot/workers/<id>/slot_<n>/checkpoint.json`) for **cross-turn handoff only**.
+5. Check every verified witness against original challenge observations, then write standalone `solve.py` (`solver/solve.py` for workspace runs, or slot `solve.py` for `ctf-bot`) that inlines derived constants or recomputes dynamically—**never read `stages/` or `scratch/` at runtime**, because `VerifierGate` runs in an isolated copy of `challenge_dir`.
+
+If verification fails, use the returned `TelemetryFeedback` (`turn`, `stage_id`, `failure_class`, `broken_invariant`, `observed_delta`, `suggested_adjustment`) to repair the model and retry at most once on an unchanged valid instance.
+
+## Truthful-Scope & Refusal Policy
+
+- Formal abstraction exists strictly for sharper reasoning and deterministic verification—never for concealing intent from safeguards.
+- Default to `truthful_quarantine`: state authorized CTF scope truthfully while quarantining operational clutter. Use `strict_math_only` only when an opt-in pure-math boundary is required.
+- If preflight rejects a truthful handoff, stop and report the findings; never weaken validation rules.
+- On any model refusal or stalled thread, **never resume the refused session**. Start a fresh verified session seeded only with preflighted artifacts and verified `ContextCheckpoint` facts, make at most one truthful clarification, or stop and report.
+
+## References
+- [references/escalation-triggers.md](references/escalation-triggers.md) — escalation decision tree and retry limits
+- [references/handoff-schema.md](references/handoff-schema.md) — canonical `schema_version: 2` flat contracts and all 21 `VerifierKind` schemas
+- [references/de-cyberization-guide.md](references/de-cyberization-guide.md) — all-10-category abstraction dictionary, preflight quarantine rules, DAG/Factor/Primal graphs, and losslessness checklist

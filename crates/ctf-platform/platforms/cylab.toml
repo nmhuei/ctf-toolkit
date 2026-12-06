@@ -1,0 +1,83 @@
+key = "cylab"
+display_name = "CyLab Security Academy"
+throttle_secs = 2.0
+html_markers = [
+    "CyLab Security Academy",
+    "learn.cylabacademy.org",
+]
+cookie_hints = [
+    "sessionid",
+    "csrftoken",
+]
+url_patterns = [
+    "cylabacademy.org",
+]
+
+[capabilities]
+dynamic_container = true
+scoreboard = true
+rules_via_api = false
+notices = false
+register = false
+
+[default_headers]
+Accept = "application/json"
+
+[csrf_from_cookie]
+cookie_name = "csrftoken"
+header_name = "X-CSRFToken"
+url_decode = false
+
+[probe]
+path = "/api/user_status/"
+expect_json_array = false
+any_keys = ["logged_in", "username", "is_authenticated"]
+allowed_statuses = [200, 401, 403]
+
+[endpoints]
+auth_check = "/api/user_status/"
+challenges = "/api/challenges/"
+submit = "/api/submissions/"
+instance_start = "/api/challenges/{id}/instance/"
+instance_stop = "/api/challenges/{id}/instance/"
+instance_extend = "/api/challenges/{id}/instance/"
+instance_status = "/api/challenges/{id}/instance/"
+
+[pagination]
+kind = "drf_page"
+page_param = "page"
+page_size_param = "page_size"
+page_size = 100
+next_expr = "next"
+total_expr = "count"
+
+[mapping]
+challenges_root = "results"
+id = "id"
+name = "name"
+category = "coalesce(category.name, category)"
+points = "coalesce(event_points, points)"
+description = "description"
+hints = "hints.*"
+solved = "solved_by_user"
+extract_links_from_description = true
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "flag"
+id_param = "challenge"
+id_as_int = true
+success_expr = "correct"
+message_expr = "coalesce(message, detail)"
+
+[container]
+start_method = "PUT"
+stop_method = "DELETE"
+extend_method = "PUT"
+status_expr = "status"
+endpoint_host_expr = "endpoints.0.hostname"
+endpoint_port_expr = "endpoints.0.port"
+remaining_secs_expr = "expires_in"
+restart_rotates_flag = false
+min_op_gap_secs = 2

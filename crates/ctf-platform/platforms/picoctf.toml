@@ -1,0 +1,91 @@
+key = "picoctf"
+display_name = "picoCTF"
+throttle_secs = 2.0
+html_markers = [
+    "picoCTF",
+    "play.picoctf.org",
+    "picoGym",
+]
+cookie_hints = [
+    "sessionid",
+    "csrftoken",
+]
+url_patterns = [
+    "picoctf.org",
+    "play.picoctf.org",
+]
+
+[capabilities]
+dynamic_container = true
+scoreboard = true
+rules_via_api = false
+notices = false
+register = false
+
+[default_headers]
+Accept = "application/json"
+
+[csrf_from_cookie]
+cookie_name = "csrftoken"
+header_name = "X-CSRFToken"
+url_decode = false
+
+[probe]
+path = "/api/challenges/?page=1&page_size=1"
+expect_json_array = false
+required_keys = ["count", "results"]
+any_keys = ["next", "previous"]
+allowed_statuses = [200]
+
+[endpoints]
+auth_check = "/api/user_status/"
+challenges = "/api/challenges/"
+submit = "/api/submissions/"
+instance_start = "/api/challenges/{id}/instance/"
+instance_stop = "/api/challenges/{id}/instance/"
+instance_extend = "/api/challenges/{id}/instance/"
+instance_status = "/api/challenges/{id}/instance/"
+
+[pagination]
+kind = "drf_page"
+page_param = "page"
+page_size_param = "page_size"
+page_size = 100
+next_expr = "next"
+total_expr = "count"
+
+[mapping]
+challenges_root = "results"
+id = "id"
+name = "name"
+category = "coalesce(category.name, category)"
+tags = "tags.*.name"
+points = "coalesce(event_points, gym_points, points)"
+description = "coalesce(description, details)"
+author = "author"
+solved = "coalesce(solved_by_user, solved)"
+solves_count = "coalesce(users_solved, solves)"
+hints = "hints.*"
+extract_links_from_description = true
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "flag"
+id_param = "challenge"
+id_as_int = true
+success_expr = "correct"
+message_expr = "coalesce(message, detail)"
+
+[container]
+start_method = "PUT"
+stop_method = "DELETE"
+extend_method = "PUT"
+status_expr = "status"
+endpoint_expr = "coalesce(url, endpoint)"
+endpoint_host_expr = "coalesce(endpoints.0.hostname, hostname, host)"
+endpoint_port_expr = "coalesce(endpoints.0.port, port)"
+remaining_secs_expr = "coalesce(expires_in, remaining_time)"
+expires_at_expr = "expires_at"
+restart_rotates_flag = false
+min_op_gap_secs = 2

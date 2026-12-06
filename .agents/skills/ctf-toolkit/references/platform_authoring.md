@@ -1,265 +1,159 @@
-# Platform Authoring & Extensibility Specification
+# Platform Authoring Specification (Rust v4)
 
-This document defines the strict architectural standards, workflows, and templates for adding support for new or unknown CTF platforms to the CTF Toolkit.
+This guide defines how to add new CTF platform support in `crates/ctf-platform`.
 
----
+## 1. Decision Matrix
 
-## 1. Decision Matrix: Choose Path A or Path B
+| Platform Behavior | Path | Location |
+|---|---|---|
+| Standard REST JSON API or HTML scoreboard (90% of platforms) | **Path A: TOML `DeclarativeSpec`** (zero Rust code) | `crates/ctf-platform/platforms/<key>.toml`, `~/.config/ctf_toolkit/platforms/<key>.toml`, or `<WS>/.ctf/platforms/<key>.toml` |
+| Custom crypto/HMAC, PoW, GraphQL, or bespoke auth/session flows | **Path B: Rust `CtfPlatform` Trait** | `crates/ctf-platform/src/adapters/<key>.rs` |
 
-When encountering a new or unhandled platform (`CTF-PULL-D02`), **DO NOT blindly explore the codebase**. Follow this two-path decision hierarchy:
+Built-in Rust adapters: `ctfd`, `gzctf`, `rctf`, `custom_rest`, `generic_html`.
+Built-in TOML specs: `asisctf`, `cylab`, `noctf`, `tfcctf`.
 
-```mermaid
-flowchart TD
-    A[New / Unknown Platform Detected] --> B{Does it use a standard REST JSON API?}
-    B -- Yes (90% of cases) --> C[Path A: Declarative JSON Schema (Zero Python Code)]
-    B -- No (10% - custom crypto/HMAC, GraphQL, weird sockets) --> D[Path B: Python Adapter Subclassing BasePlatform]
+## 2. Path A: Declarative TOML (`DeclarativeSpec`)
+
+Specs are parsed by `DeclarativeSpec::from_toml_str` in `crates/ctf-platform/src/declarative/{mod.rs, spec.rs}` and discovered by `load_specs_registry()` with precedence **Built-in -> Global -> Workspace**.
+
+Follow the repository zero-comment rule: **do not put comments in `.toml` files**.
+
+### Complete TOML Template (`<key>.toml`)
+
+```toml
+key = "myplatform"
+display_name = "MyPlatform CTF"
+throttle_secs = 2.0
+html_markers = ["MyPlatform CTF", "myplatform-root"]
+cookie_hints = ["sessionid", "csrftoken"]
+url_patterns = ["myplatform.example"]
+
+[capabilities]
+dynamic_container = false
+scoreboard = true
+rules_via_api = false
+notices = false
+register = false
+
+[default_headers]
+Accept = "application/json"
+
+[csrf_from_cookie]
+cookie_name = "csrftoken"
+header_name = "X-CSRFToken"
+url_decode = false
+
+[probe]
+path = "/api/v1/challenges"
+expect_json_array = false
+required_keys = ["data"]
+any_keys = ["data.challenges"]
+allowed_statuses = [200]
+
+[endpoints]
+auth_check = "/api/v1/user/me"
+challenges = "/api/v1/challenges"
+challenge_detail = "/api/v1/challenges/{id}"
+submit = "/api/v1/challenges/{id}/submit"
+scoreboard = "/api/v1/scoreboard"
+rules = "/api/v1/rules"
+event_times = "/api/v1/info"
+
+[pagination]
+kind = "none"
+page_param = "page"
+page_size_param = "page_size"
+page_size = 100
+next_expr = "next"
+total_expr = "count"
+
+[mapping]
+challenges_root = "coalesce(data.challenges, data)"
+detail_root = "data"
+id = "id"
+name = "coalesce(title, name)"
+category = "coalesce(category.name, category)"
+tags = "tags.*"
+points = "coalesce(points, value)"
+description = "description"
+author = "author"
+solved = "solved_by_me"
+solves_count = "solves"
+connection_info = "connection_info"
+files = "files"
+file_url_expr = "url"
+file_name_expr = "filename"
+hints = "hints.*"
+extract_links_from_description = false
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "flag"
+id_param = "challenge_id"
+id_as_int = false
+status_expr = "data.status"
+success_expr = "correct"
+message_expr = "coalesce(message, error)"
+success_http_statuses = [200]
+incorrect_http_statuses = [400, 422]
+
+[scoreboard]
+mode = "json"
+root_expr = "data.entries"
+rank_expr = "rank"
+team_id_expr = "team_id"
+team_expr = "coalesce(team_name, name)"
+score_expr = "score"
 ```
 
-- **Path A (Declarative JSON - Highly Preferred)**: Zero lines of Python. Drop a JSON file into `ctf_downloader/platforms/definitions/<key>.json` (or workspace `.ctf/platforms/<key>.json`). Handled automatically by `ConfigurablePlatform` and `PlatformSchemaStore`.
-- **Path B (Custom Python Adapter)**: Only when Path A cannot handle authentication or custom challenge payloads.
+### Supported `DeclarativeSpec` Features
 
----
+- **`JsonExpr` syntax**: dotted paths (`a.b.0`), wildcard (`*`), `coalesce(a, b, ...)`, `sum(expr)`, `all(expr)`, `any(expr)`.
+- **Optional sections**: `[api_routing]` (`host_contains`, `api_base_url`, `manager_base_url`, `instance_domain`, `scoreboard_prefix_to_api_dash`), `[rules]` (`mode = "json" | "html"`, `expr`, `selector`), `[event_times]` (`start_expr`, `end_expr`), `[container]` (`start_method`, `stop_method`, `extend_method`, `start_body_id_field`, `status_expr`, `endpoint_expr`, `endpoint_host_expr`, `endpoint_port_expr`, `remaining_secs_expr`, `expires_at_expr`, `restart_rotates_flag`, `min_op_gap_secs`, `max_renews`).
+- **Pagination kinds**: `"none"`, `"drf_page"`, `"offset_limit"` (bounded by `BoundedPaginator`: default max 50 pages / 10,000 items with duplicate cycle protection).
+- **Scoreboard modes**: `"json"` or `"html_table"` (`table_selector`, `row_selector`, `skip_header_rows`, `rank_col`, `team_col`, `score_col`, `me_row_class`).
+- **Built-in registration**: add `BUILTIN_<KEY>_TOML` via `include_str!("../platforms/<key>.toml")` and append to `load_builtin_specs()` in `crates/ctf-platform/src/declarative/{mod.rs, spec.rs}`.
 
-## 2. Path A: Declarative JSON Specification (Zero Code)
+## 3. Path B: Rust `CtfPlatform` Trait Adapter
 
-### Target Location
-- Built-in (permanent): `ctf_downloader/platforms/definitions/<key>.json`
-- Workspace scope: `.ctf/platforms/<key>.json`
-- Global user scope: `~/.config/ctf_toolkit/platforms/<key>.json`
+Create `crates/ctf-platform/src/adapters/<key>.rs`, export it from `crates/ctf-platform/src/adapters/mod.rs`, and wire detection in `crates/ctf-platform/src/detector.rs`.
 
-### JSON Template (`<key>.json`)
-```json
-{
-  "key": "myplatform",
-  "label": "MyPlatform CTF",
-  "throttle": 2.0,
-  "html_markers": [
-    "Powered by MyPlatform",
-    "meta name=\"generator\" content=\"MyPlatform\"",
-    "myplatform-root"
-  ],
-  "cookie_hints": [
-    "myplatform_session",
-    "mp_token"
-  ],
-  "url_patterns": [
-    "/myplatform"
-  ],
-  "endpoints": {
-    "auth_check": "/api/v1/user/me",
-    "challenges": "/api/v1/challenges",
-    "challenge_detail": "/api/v1/challenges/{id}",
-    "submit": "/api/v1/challenges/{id}/submit",
-    "scoreboard": "/api/v1/scoreboard"
-  },
-  "schema_mapping": {
-    "challenges_root": "data.challenges",
-    "id": "id",
-    "name": "title",
-    "category": "category",
-    "points": "points",
-    "description": "description",
-    "files": "files",
-    "solved": "solved",
-    "connection_info": "connection_info",
-    "solves_count": "solves"
-  },
-  "submit_spec": {
-    "method": "POST",
-    "flag_param": "flag",
-    "content_type": "json",
-    "success_field": "data.correct",
-    "message_field": "message"
-  },
-  "supports_container": false,
-  "supports_scoreboard": true,
-  "source": "builtin",
-  "description": "Declarative schema definition for MyPlatform."
+### Required `CtfPlatform` Trait Methods (`crates/ctf-platform/src/traits.rs`)
+
+```rust
+pub trait CtfPlatform: Send + Sync {
+    fn info(&self) -> PlatformInfo;
+    fn authenticate(&self) -> BoxFuture<'_, CtfResult<bool>>;
+    fn fetch_challenges(&self) -> BoxFuture<'_, CtfResult<Vec<Challenge>>>;
+    fn submit_flag<'a>(
+        &'a self,
+        challenge_id: &'a ChallengeId,
+        flag: &'a str,
+    ) -> BoxFuture<'a, CtfResult<SubmitResult>>;
 }
 ```
 
-### Path A Testing Checklist
-Add a test in `tests/test_platform_definitions.py`:
-```python
-def test_myplatform_schema_loads():
-    from ctf_downloader.platforms.registry import get_spec
-    spec = get_spec("myplatform")
-    assert spec.key == "myplatform"
-    assert spec.label == "MyPlatform CTF"
-```
+Optional trait methods with defaults: `fetch_challenge_detail`, `fetch_scoreboard`, `fetch_notices`, `fetch_rules`, `fetch_event_times`, `fetch_solve_attribution`, `container_policy`, `start_instance`, `stop_instance`, `extend_instance`, `instance_status`, `register`.
 
----
+### Rust Implementation Invariants
 
-## 3. Path B: Custom Python Adapter Specification
+- Use `CtfHttpClient` (`crates/ctf-net/src/client.rs`) with `SafeRequest` and `MutationRequest` so SSRF, origin checks, and cookie scoping stay enforced.
+- Honor workspace lints: no `unwrap()`, `expect()`, `panic!()`, `todo!()`, `unimplemented!()`, or direct slice indexing (`a[i]`).
+- Write **zero comments** in Rust source files.
 
-When Path A is insufficient, create a dedicated adapter module.
+## 4. Verification
 
-### Target Location
-Create `ctf_downloader/platforms/<key>.py` and register it in `ctf_downloader/platforms/registry.py`.
+Run crate tests using loopback mock servers and fixture payloads (never submit test flags to live targets):
 
-### Python Boilerplate Template (`ctf_downloader/platforms/<key>.py`)
-```python
-"""Adapter for <Platform Name> CTF Platform."""
-from __future__ import annotations
-
-from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urljoin
-
-from .base import BasePlatform, safe_get, safe_get_json
-from .registry import register
-from ..models import Challenge
-from ..utils.logger import Logger
-
-
-@register(
-    "myplatform",
-    label="MyPlatform CTF",
-    throttle=2.0,
-    html_markers=("regex:<meta[^>]+content=[\"']MyPlatform", "MyPlatform CTF"),
-    cookie_hints=("myplatform_session",),
-    supports_container=False,
-    supports_scoreboard=True,
-)
-class MyPlatformAdapter(BasePlatform):
-    """Platform driver for MyPlatform."""
-
-    def authenticate(self) -> bool:
-        """Validate active session credentials."""
-        url = f"{self.base_url}/api/v1/user/me"
-        data, status = safe_get_json(self.session, url, statuses=(200, 401, 403))
-        if status == 200 and data and isinstance(data, dict):
-            self.ctf_info.user_name = data.get("username", "")
-            return True
-        return False
-
-    def fetch_challenges(self) -> List[Challenge]:
-        """Fetch and normalize challenges into Challenge dataclass instances."""
-        url = f"{self.base_url}/api/v1/challenges"
-        data, status = safe_get_json(self.session, url, statuses=(200,))
-        if not data or not isinstance(data, dict):
-            return []
-
-        challenges: List[Challenge] = []
-        raw_items = data.get("data", [])
-        for item in raw_items:
-            cid = str(item.get("id", ""))
-            name = str(item.get("name", item.get("title", f"Challenge {cid}")))
-            category = str(item.get("category", "General"))
-            points = int(item.get("points", item.get("value", 0)))
-            description = str(item.get("description", ""))
-            files = [str(f) for f in item.get("files", [])]
-            solved_by_me = bool(item.get("solved", item.get("solved_by_me", False)))
-            connection_info = item.get("connection_info")
-
-            ch = Challenge(
-                id=cid,
-                name=name,
-                category=category,
-                points=points,
-                description=description,
-                files=files,
-                solved_by_me=solved_by_me,
-                connection_info=connection_info,
-            )
-            challenges.append(ch)
-        return challenges
-
-    def get_full_file_url(self, file_path: str) -> str:
-        """Convert relative attachment path to full URL."""
-        if file_path.startswith(("http://", "https://")):
-            return file_path
-        return urljoin(f"{self.base_url}/", file_path.lstrip("/"))
-
-    def submit_flag(self, challenge_id: Any, flag: str) -> Tuple[bool, str]:
-        """Submit flag and return (is_correct, response_message)."""
-        url = f"{self.base_url}/api/v1/challenges/{challenge_id}/submit"
-        payload = {"flag": flag}
-        try:
-            resp = self.session.post(url, json=payload, timeout=10)
-            data = resp.json()
-            is_correct = bool(data.get("correct", False))
-            self.last_verdict = "correct" if is_correct else "incorrect"
-            msg = str(data.get("message", "Flag submitted."))
-            return is_correct, msg
-        except Exception as e:
-            return False, f"Submit error: {e}"
-```
-
-### Registration Step in `ctf_downloader/platforms/registry.py`
-Add `<key>` to the import list in line 98:
-```python
-from . import asisctf, ctfd, custom_rest, generic_html, gzctf, myplatform, noctf, rctf, tfcctf  # noqa: E402,F401
-```
-
----
-
-## 4. Deterministic Unit Test Template (`tests/test_platform_<key>.py`)
-
-Agents MUST add a unit test using standard library `unittest.mock` (zero external dependency) so verification passes in < 2 seconds:
-
-```python
-"""Unit tests for MyPlatform adapter."""
-from unittest.mock import MagicMock
-from ctf_downloader.platforms.registry import get_spec
-
-
-def test_myplatform_lifecycle():
-    base_url = "https://ctf.myplatform.org"
-
-    # Setup session mock
-    session = MagicMock()
-    resp_auth = MagicMock()
-    resp_auth.status_code = 200
-    resp_auth.json.return_value = {"username": "testuser"}
-
-    resp_challs = MagicMock()
-    resp_challs.status_code = 200
-    resp_challs.json.return_value = {
-        "data": [
-            {
-                "id": 1,
-                "name": "Baby Reversible",
-                "category": "Rev",
-                "points": 100,
-                "description": "Crack me.",
-                "files": ["files/baby.bin"],
-                "solved": False
-            }
-        ]
-    }
-
-    resp_submit = MagicMock()
-    resp_submit.json.return_value = {"correct": True, "message": "Correct flag!"}
-
-    def fake_get(url, **kwargs):
-        if "user/me" in url:
-            return resp_auth
-        if "challenges" in url:
-            return resp_challs
-        return None
-
-    session.get.side_effect = fake_get
-    session.post.return_value = resp_submit
-
-    spec = get_spec("myplatform")
-    platform = spec.cls(base_url, session)
-
-    assert platform.authenticate() is True
-    assert platform.ctf_info.user_name == "testuser"
-
-    challs = platform.fetch_challenges()
-    assert len(challs) == 1
-    assert challs[0].id == "1"
-    assert challs[0].name == "Baby Reversible"
-    assert challs[0].category == "Rev"
-    assert challs[0].points == 100
-    assert platform.get_full_file_url("files/baby.bin") == "https://ctf.myplatform.org/files/baby.bin"
-
-    ok, msg = platform.submit_flag("1", "FLAG{123}")
-    assert ok is True
-```
-
-Run test:
 ```bash
-pytest tests/test_platform_myplatform.py
+cargo test -p ctf-platform
+cargo clippy -p ctf-platform --all-targets -- -D warnings
+```
+
+For authorized live validation:
+
+```bash
+ctf doctor <URL> -c <COOKIE> -w <WORKSPACE>
+ctf pull <URL> --platform <KEY> --no-download -w <WORKSPACE>
 ```

@@ -1,0 +1,91 @@
+key = "htbctf"
+display_name = "Hack The Box CTF"
+throttle_secs = 2.0
+html_markers = [
+    "ctf.hackthebox.com",
+    "Hack The Box CTF",
+    "HTB CTF",
+]
+cookie_hints = [
+    "htb_session",
+]
+url_patterns = [
+    "ctf.hackthebox.com",
+]
+
+[capabilities]
+dynamic_container = true
+scoreboard = true
+rules_via_api = false
+notices = false
+register = false
+
+[default_headers]
+Accept = "application/json"
+
+[csrf_from_cookie]
+cookie_name = "XSRF-TOKEN"
+header_name = "X-XSRF-TOKEN"
+url_decode = true
+
+[probe]
+path = "/api/user"
+expect_json_array = false
+any_keys = ["htb_id", "user.htb_id", "data.htb_id"]
+allowed_statuses = [200]
+
+[endpoints]
+auth_check = "/api/user"
+challenges = "/api/challenges"
+submit = "/api/challenges/own"
+scoreboard = "/api/scoreboard"
+instance_start = "/api/challenges/start"
+instance_stop = "/api/challenges/stop"
+instance_status = "/api/challenges/{id}"
+
+[mapping]
+challenges_root = "coalesce(data.challenges, challenges, data)"
+id = "id"
+name = "name"
+category = "coalesce(category.name, challenge_category.name, category_name, category)"
+points = "coalesce(points, current_points, initial_points)"
+description = "description"
+author = "coalesce(creator_name, author)"
+solved = "coalesce(isOwned, is_owned, solved)"
+solves_count = "coalesce(solves, owned_count)"
+connection_info = "coalesce(docker_ip, connection_info)"
+files = "coalesce(download_files, files)"
+file_url_expr = "coalesce(url, download_url)"
+file_name_expr = "coalesce(name, filename)"
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "flag"
+id_param = "challenge_id"
+id_as_int = true
+message_expr = "coalesce(message, error, detail)"
+success_http_statuses = [200]
+
+[scoreboard]
+mode = "json"
+root_expr = "coalesce(data.standings, standings, data)"
+rank_expr = "coalesce(rank, position)"
+team_id_expr = "id"
+team_expr = "coalesce(name, team_name)"
+score_expr = "coalesce(points, score)"
+solves_expr = "coalesce(owns, solves)"
+
+[container]
+start_method = "POST"
+stop_method = "POST"
+start_body_id_field = "challenge_id"
+start_body_id_as_int = true
+status_expr = "coalesce(status, data.status)"
+endpoint_expr = "coalesce(data.url, url)"
+endpoint_host_expr = "coalesce(data.ip, data.docker_ip, data.host, ip, docker_ip, host)"
+endpoint_port_expr = "coalesce(data.port, port)"
+remaining_secs_expr = "coalesce(data.remaining_time, remaining_time, expires_in)"
+expires_at_expr = "coalesce(data.expires_at, expires_at)"
+restart_rotates_flag = false
+min_op_gap_secs = 5

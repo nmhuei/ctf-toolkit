@@ -9,6 +9,6 @@ Browser Extension Manifest V3 làm cầu nối trong suốt chuyển tiếp mọ
 3. Bật công tắc **Developer mode** (Góc trên bên phải).
 4. Nhấn nút **Load unpacked** (Tải tiện ích đã giải nén).
 5. Chọn thư mục `extension/` này trong dự án.
-6. Extension sẽ tự động kết nối nền tới CLI Bridge (`ws://127.0.0.1:18888/ws`).
+6. Extension sẽ tự động kết nối nền tới CLI Bridge (`ws://127.0.0.1:18765/ws`).
 
 Badge trên icon sẽ hiện 🟢 **ON** khi đã kết nối sẵn sàng.

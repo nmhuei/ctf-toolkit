@@ -1,0 +1,79 @@
+key = "tfcctf"
+display_name = "TFC CTF"
+throttle_secs = 2.0
+html_markers = [
+    "tfcctf",
+    "thefewchosen",
+    "thefewchosen.com",
+    "api.ctf.thefewchosen.com",
+]
+cookie_hints = []
+url_patterns = [
+    "thefewchosen",
+]
+
+[capabilities]
+dynamic_container = true
+scoreboard = true
+rules_via_api = false
+notices = false
+register = false
+
+[api_routing]
+host_contains = "thefewchosen"
+api_base_url = "https://api.ctf.thefewchosen.com"
+manager_base_url = "https://challenge-manager.management.ctf.thefewchosen.com"
+instance_domain = "challs.ctf.thefewchosen.com"
+
+[probe]
+path = "/challenge"
+expect_json_array = false
+any_keys = ["challenges", "data.challenges"]
+required_item_keys = ["challenge_id", "challenge_name"]
+allowed_statuses = [200]
+
+[endpoints]
+auth_check = "/team"
+challenges = "/challenge"
+submit = "/challenge/submit"
+scoreboard = "/leaderboard?scope=all"
+instance_start = "/isolated"
+instance_stop = "/isolated/{id}"
+
+[mapping]
+challenges_root = "coalesce(data.challenges, data, challenges)"
+categories_map_root = "coalesce(data.categories, categories)"
+id = "coalesce(challenge_id, id)"
+name = "coalesce(challenge_name, name)"
+category = "coalesce(category_id, category)"
+points = "coalesce(sum(flags.*.flag_points), points)"
+description = "description"
+author = "coalesce(challenge_author, author)"
+solved = "coalesce(all(flags.*.is_solved), is_solved)"
+solves_count = "amount_solves"
+files = "files"
+file_url_expr = "coalesce(file_url, url)"
+file_name_expr = "coalesce(file_name, name)"
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "flag"
+id_param = "challenge_id"
+success_expr = "ok"
+message_expr = "coalesce(error, message)"
+
+[scoreboard]
+mode = "json"
+root_expr = "coalesce(leaderboard, data)"
+team_expr = "coalesce(team_name, name)"
+score_expr = "coalesce(score, points)"
+
+[container]
+start_method = "POST"
+stop_method = "DELETE"
+start_body_id_field = "name"
+endpoint_host_expr = "coalesce(name, deploymentName)"
+remaining_secs_expr = "expiry"
+restart_rotates_flag = true
+min_op_gap_secs = 2

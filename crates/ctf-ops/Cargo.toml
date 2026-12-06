@@ -1,0 +1,47 @@
+[package]
+name = "ctf-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ctf-core.workspace = true
+ctf-storage.workspace = true
+ctf-net.workspace = true
+ctf-platform.workspace = true
+ctf-download.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+url.workspace = true
+http.workspace = true
+bytes.workspace = true
+regex.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+blake3.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+rayon.workspace = true
+tempfile.workspace = true
+zstd.workspace = true
+lzma-rust2.workspace = true
+zip.workspace = true
+tar.workspace = true
+ignore.workspace = true
+grep-searcher.workspace = true
+grep-regex.workspace = true
+aho-corasick.workspace = true
+globset.workspace = true
+libc.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+lzma-rust2 = { version = "0.25.0", default-features = false, features = ["std", "xz", "encoder"] }

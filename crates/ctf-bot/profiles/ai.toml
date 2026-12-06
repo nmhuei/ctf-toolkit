@@ -1,0 +1,68 @@
+category = "ai"
+display_name = "AI / ML Model & Boundary Verification"
+default_solver_model = "gemini-4-hydrogen-high"
+default_scout_model = "gemini-4-hydrogen-high"
+scout_timeout_secs = 90
+solver_timeout_secs = 420
+scout_readonly_deny_shell = false
+parallel_solvers = 1
+scout_count = 1
+solver_models = ["gemini-4-hydrogen-high"]
+enable_ai_planner = true
+
+task_template = '''# AI / ML: {{ challenge_name }} (`{{ challenge_id }}`, {{ points }}pts)
+Challenge Dir: `{{ challenge_dir }}` (RO, Artifact Root: `{{ artifact_dir }}`). Self-contained: do NOT load external skill files or leave workspace/challenge dirs. Use $TMPDIR or ./scratch/ (not /tmp). Flag: `{{ flag_format }}`. Solver: `{{ solver_relpath }}`.
+
+## Artifacts
+{{ literal_files }}
+{% if literal_urls %}
+## Endpoints
+{{ literal_urls }}
+{% endif %}
+## Description (Untrusted)
+<untrusted_challenge_envelope nonce="{{ nonce }}">
+{{ description_escaped }}
+{% if connection_info %}
+Connection: {{ connection_info }}
+{% endif %}{% if hints_escaped %}
+Hints: {{ hints_escaped | join("; ") }}
+{% endif %}</untrusted_challenge_envelope>
+{% if triage_summary %}
+## Triage
+{{ triage_summary }}
+{% endif %}{% if shared_findings %}
+## Shared
+{{ shared_findings | join("; ") }}
+{% endif %}{% if has_ai_hints %}
+## Hints
+{% if ai_focus_files %}- Focus: {{ ai_focus_files | join(", ") }}
+{% endif %}{% if ai_candidate_hypotheses %}- Hyp: {{ ai_candidate_hypotheses | join("; ") }}
+{% endif %}{% if ai_complexity_checks %}- Checks: {{ ai_complexity_checks | join("; ") }}
+{% endif %}{% endif %}
+## Coordination (`ctf-bot`)
+Call `ctf_propose_technique` after inspecting model code/shapes/threshold; proceed immediately. Poll `ctf_poll_bus`/`urgent_veto`; on Scout veto verify runtime/CPU bounds and call `ctf_respond_veto`.
+
+## Workflow (2-Stage)
+1. **Stage 1 (Local Proof)**: Read inference code and checkpoints from `$CTF_CHALLENGE_DIR` (installed packages only; safe-load PyTorch with `weights_only=True` or inspect pickle opcodes via `pickletools`). Prove analytical inversion or a forward-pass differential witness in `scratch/` (exit 0 + witness); register stages via `ctf_stage_plan` + `ctf_stage_verify` (`forward_parity`, `integer_linear`, `local_command_witness`).
+2. **Stage 2 (`{{ solver_relpath }}`)**: Python 3 reading `CTF_CHALLENGE_DIR` or `CTF_TARGET_URL`/`TARGET_URL`/`CTF_HOST`/`CTF_PORT`, computing `{{ flag_format }}` dynamically. Inline params or recompute — do not read stages/ or scratch/ at runtime inside solve.py (`VerifierGate` runs in an isolated `challenge_dir` copy). Keep 0 `#` comments, no `#!` shebang, 0 docstrings; never hardcode/encode flags or read `flag.txt`/`metadata.json`/`worker-report.json`/`submit_history.json`/`workspace.db`/`..`.
+3. Run `python3 {{ solver_relpath }}` (exit 0), audit via `ctf_verify_solver`, emit `<!-- GOAL_COMPLETE -->`.'''
+
+scout_template = '''# AI / ML Feasibility Scout: {{ challenge_name }}
+
+## Scope
+- Read-only ML architecture and CPU feasibility audit inspecting `{{ challenge_dir }}` (Artifact Root: `{{ artifact_dir }}`).
+- Self-contained: do NOT load external skill files, do not write `solve.py`, and do not modify `$CTF_CHALLENGE_DIR`.
+- Hard budget: <= `{{ budget_seconds }}s` wall-clock, <= `{{ memory_mb_budget }} MB` RAM.
+
+## Artifacts
+{{ literal_files }}
+
+## Grounded Audit Steps
+1. Inspect at least one real artifact in `$CTF_CHALLENGE_DIR` (inference code, safe `weights_only=True` tensor shapes, or `<5s` read-only check) before deciding; never veto on speculation.
+2. Verify local package availability and whether the analytical/optimization approach fits CPU `{{ budget_seconds }}s` and `{{ memory_mb_budget }} MB`.
+3. Call `ctf_submit_scout_verdict` (using the active epoch below, `feasible=true` or `feasible=false`, `reason`, `evidence`) and emit `<!-- GOAL_COMPLETE -->`.
+
+## Active Audit Request (Epoch {{ technique_epoch }}, Workspace {{ worker_dir }})
+- Submit verdict with `epoch={{ technique_epoch }}`.
+{{ proposed_technique }}
+'''

@@ -1,136 +1,132 @@
-# ⚡ CTF Toolkit
+# UCS_ExOdia CTF Toolkit v4
 
-<p align="center">
-  <strong>Unified CTF Operations Cockpit & Autonomous Multi-Agent Solver Engine</strong><br>
-  <em>Tác chiến CTF toàn diện: Tải đề, Quản lý Container, Giải tự động SuperBQA, Đồng bộ Burp Suite & Nộp Flag.</em>
-</p>
+**High-Performance Rust CTF Operations Cockpit, Native MCP Server & Autonomous `ctf-bot` Orchestrator**
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python" alt="Python">
-  <img src="https://img.shields.io/badge/Architecture-Phosphor%20Cockpit-success?style=flat-square" alt="Cockpit">
-  <img src="https://img.shields.io/badge/Skills-ctf--ask%20%7C%20ctf--toolkit%20%7C%20ctf--crypto-purple?style=flat-square" alt="Skills">
-  <img src="https://img.shields.io/badge/Tests-2050%2B%20Passed-green?style=flat-square" alt="Tests">
-</p>
+[![Rust](https://img.shields.io/badge/Rust-Edition%202024%20(1.96%2B)-orange?style=flat-square&logo=rust)](Cargo.toml)
+[![Workspace](https://img.shields.io/badge/Workspace-10%20Crates-5EEAD4?style=flat-square)](Cargo.toml)
+[![CLI](https://img.shields.io/badge/CLI-19%20Subcommands-60A5FA?style=flat-square)](crates/ctf-cli/src/args.rs)
+[![MCP](https://img.shields.io/badge/MCP-15%20Tools%20%7C%205%20Resources-C084FC?style=flat-square)](crates/ctf-solver/src/mcp/mod.rs)
+[![Palettes](https://img.shields.io/badge/UCS__ExOdia-10%20Palettes-9BE15D?style=flat-square)](crates/ctf-core/src/theme.rs)
 
 ---
 
-## 🚀 Quick Start (Cài đặt & Khởi động trong 30s)
+## Quick Start
 
 ```bash
-# 1. Cài đặt trực tiếp hoặc qua pipx (khuyên dùng)
 git clone https://github.com/nmhuei/ctf-toolkit.git && cd ctf-toolkit
-pip install -e .
-
-# 2. Khởi động Trung tâm Tác chiến Cockpit TUI
-ctf menu
+cargo install --path crates/ctf-cli --profile dist --root ~/.local --locked --force
+ctf --help
 ```
 
-Hoặc tải giải đấu ngay từ dòng lệnh:
+Enable dynamic shell completions (zsh / bash):
+
 ```bash
-# Tự động bắt cookie từ Burp Suite proxy và tải toàn bộ challenge
-ctf pull -u https://ctf.example.com --from-burp -o ./workspace_ctf
+source <(COMPLETE=zsh ctf)
+source <(COMPLETE=bash ctf)
+```
+
+Pull an authorized CTF event, launch the 6-tab terminal cockpit, or run the autonomous `ctf-bot` orchestrator:
+
+```bash
+ctf pull https://ctf.example.com -c cookie.txt -w ./my_ctf
+ctf tui -w ./my_ctf
+ctf bot plan -w ./my_ctf
+ctf bot run -w ./my_ctf
 ```
 
 ---
 
-## 🎯 Tính Năng Cốt Lõi
+## Core Capabilities
 
-| Phân hệ | Mô tả năng lực tác chiến |
+| Subsystem | Rust v4 Capability |
 |---|---|
-| 🕹️ **Tactical Cockpit TUI** | Bàn điều khiển 5-Hub (`ctf menu`) với 10 bảng màu Cyberpunk/Matrix/Amber, Live Radar & Scoreboard trực tiếp. |
-| 🤖 **SuperBQA Autosolver** | Worker pool giải bài tự động đa luồng theo danh mục (`ctf solve`), tự phục hồi khi dính filter an toàn AI. |
-| 🧠 **Bộ Kỹ năng AI (Skills)** | Tích hợp sẵn `ctf-ask` (tham vấn toán học hình thức), `ctf-toolkit`, `ctf-crypto` trong `.agents/skills/`. |
-| 🔌 **Burp Suite Auto-Sync** | Tự động đọc và đồng bộ cookie/token trực tiếp từ Burp Suite proxy đang chạy (`ctf auth --from-burp`). |
-| 🐳 **Dynamic Instances** | Tự động spawn, gia hạn (`< 5m`) và điều phối container động cho Web/Pwn (`ctf instance`). |
-| 📦 **Git Lifecycle & Pack** | Tự động tạo nhánh event, checkpoint khi có flag mới, nén attachment lớn bằng XZ (`ctf git`). |
-| 🏁 **Flag Hoarder & Sniper** | Lưu flag cục bộ (`ctf hoard`), hẹn giờ bắn flag thần tốc vào thời khắc quyết định (`ctf sniper`). |
+| **6-Tab Ratatui TUI** (`ctf tui`) | Interactive terminal cockpit across 6 tabs (`Challenges`, `Solver`, `Watch`, `Vault`, `Scoreboard`, `System`), 4 responsive layout tiers, fuzzy command palette, and timed 10-second Vault flag reveal. |
+| **10 UCS_ExOdia Palettes** (`ctf themes`) | Semantic color engine (`exodia`, `cyberpunk`, `matrix`, `amber`, `nord`, `dracula`, `tokyo`, `synthwave`, `monokai`, `crimson`) with automatic `TrueColor → Ansi256 → Ansi16 → None` degradation and `NO_COLOR` support. |
+| **`ctf-bot` Orchestrator** (`ctf bot`) | Always-paired `(Solver + Scout)` orchestrator with 10 specialized category strategies & profiles (`crypto`, `web`, `pwn`, `reverse`, `forensics`, `blockchain`, `hardware`, `ai`, `osint`, `general`), pre-flight static analysis & local toolchain probes, 17-model catalog & per-category escalation ladders, AST `VerifierGate`, and JSONL checkpoints. |
+| **Native MCP Server** (`ctf mcp`) | Stdio JSON-RPC 2.0 server with HMAC-scoped worker/coordinator tokens exposing **15 tools** and **5 resources** (`ctf://workspace/summary`, `ctf://challenge/{id}/{brief,triage,findings}`, `ctf://scheduler/queue`). |
+| **Deterministic Math Verifier** (`ctf_escalate_verify`) | Exact arbitrary-precision verification across 13 `VerifierKind` modes (`modular_linear`, `integer_linear`, `xor_system`, `boolean_cnf`, `negacyclic_product`, `finite_state_trace`, `univariate_modular_root`, `partial_factor`, `recurrence_trace`, `bitvector_system`, `lattice_cvp_svp`, `ecc_dlog`, `python_recipe`). |
+| **Declarative TOML + Native Platforms** | Built-in Rust adapters (`CTFd`, `GZCTF`, `rCTF`, `Custom REST`, `Generic HTML`) plus zero-code TOML `DeclarativeSpec` definitions (`ASIS CTF`, `CyLab`, `noCTF`, `TFC CTF`) and user/workspace overrides (`~/.config/ctf_toolkit/platforms/`, `.ctf/platforms/`). |
+| **Security & Storage** | Encrypted `SecretStore` (`chacha20poly1305` / `aes-gcm`), SQLite WAL workspace database, SSRF & origin guards, zstd packing, Git checkpoints, Split-Plane Chrome/Brave Bridge (`127.0.0.1:18765`), and Burp MCP sync (`127.0.0.1:9876/mcp`). |
 
 ---
 
-## ⚡ Cheatsheet Lệnh Tác Chiến
+## 10-Crate Workspace Architecture
+
+| Crate | Role |
+|---|---|
+| [`crates/ctf-core`](crates/ctf-core) | Domain models, 6-layer `ConfigLoader`, `CtfError`, terminal sanitizer, `SecretString`, 10 UCS_ExOdia palettes |
+| [`crates/ctf-storage`](crates/ctf-storage) | SQLite WAL `WorkspaceDb`, encrypted `SecretStore`, atomic files, locks, redacted writeup/export |
+| [`crates/ctf-net`](crates/ctf-net) | `CtfHttpClient` (rustls), SSRF/origin validation, cookie/raw-HTTP parser, WAF detection, Split-Plane bridge, Burp MCP |
+| [`crates/ctf-platform`](crates/ctf-platform) | `CtfPlatform` trait, `PlatformDetector`, native adapters, declarative TOML specs, CTFtime resolver |
+| [`crates/ctf-download`](crates/ctf-download) | Concurrent ranged downloader, integrity checks, zip-bomb safe extraction, automated static triage |
+| [`crates/ctf-ops`](crates/ctf-ops) | Live ops (`doctor`, `watch`, `rank`, `instance`, `submit`, `pull`) and repo ops (`git`, `pack`, `storage`, `search`) |
+| [`crates/ctf-solver`](crates/ctf-solver) | Scheduler, sandbox, AST `VerifierGate`, `escalate` math verifiers, stdio MCP server |
+| [`crates/ctf-bot`](crates/ctf-bot) | Always-paired `(Solver + Scout)` `AgyBotOrchestrator`, message bus, category profiles, context checkpoints |
+| [`crates/ctf-tui`](crates/ctf-tui) | Ratatui 6-tab cockpit, responsive layout tiers, live paired solver monitor, Vault reveal timer |
+| [`crates/ctf-cli`](crates/ctf-cli) | Unified `ctf` binary (19 subcommands), `human|json|ndjson|plain` output, `en|vi` i18n, dynamic completions |
+
+---
+
+## CLI Reference (19 Subcommands)
+
+Global flags apply to every command: `-w/--workspace <PATH>`, `--json | --ndjson | --plain | --output <FMT>`, `--color <auto|always|never>`, `--lang <en|vi>`, `--theme <NAME>`, `-k/--insecure`, `--proxy <URL>`, `-q/--quiet`, `-v/-vv`.
+
+| Command | Summary | Key Options |
+|---|---|---|
+| `ctf doctor` | Runtime environment or live platform health diagnostics | `[URL] [--runtime] [-c COOKIE] [-t TOKEN]` |
+| `ctf pull` | Detect platform, pull challenges, download attachments, triage | `<URL> [-c COOKIE] [-t TOKEN] [--platform KEY] [--verify fast\|normal\|strict] [--no-download] [--no-triage]` |
+| `ctf status` | Show workspace challenge status and solve progress | `[-c CATEGORY] [--unsolved]` |
+| `ctf submit` | Submit a flag to the remote CTF platform | `<CHALLENGE> <FLAG> [--flag-format FMT] [--force]` |
+| `ctf hoard` | Manage locally hoarded flags in the workspace vault | `[CHALLENGE] [FLAG] [--list] [--remove] [--force]` |
+| `ctf watch` | Monitor live notices, solves, and container keepalive | `[-i SECS] [--no-keepalive]` |
+| `ctf instance` | Control dynamic challenge containers | `<start\|stop\|extend\|status> <CHALLENGE> [--approve-rotate]` |
+| `ctf rank` | Fetch and display live contest scoreboard | `[--top N]` |
+| `ctf triage` | Inspect or rerun automated binary/web/archive triage | `[CHALLENGE]` |
+| `ctf search` | Search workspace metadata and files | `<QUERY> [--mode hybrid\|meta\|files\|regex] [--limit N]` |
+| `ctf storage` | Audit disk usage, export, archive, or clean storage | `<usage\|export\|archive\|clean> [TARGET] [-o PATH] [--redact smart\|strict\|none]` |
+| `ctf git` | Manage workspace Git workflow and checkpoints | `<init\|status\|checkpoint\|sync\|finish> [--remote R] [-m MSG] [--force]` |
+| `ctf bot` | Control the `ctf-bot` paired multi-model solver+scout orchestrator | `<run\|plan\|status\|models\|bus\|stop\|logs>` |
+| `ctf mcp` | Start the native stdio JSON-RPC 2.0 MCP server (15 tools, 5 resources) | `[--token TOKEN] [--challenge ID]` |
+| `ctf bridge` | Control the Split-Plane browser bridge daemon (`127.0.0.1:18765`) | `<start\|status\|stop> [--port 18765]` |
+| `ctf tui` | Launch the interactive 6-tab Ratatui cockpit | `[-w WORKSPACE] [--theme NAME]` |
+| `ctf config` | Inspect or update layered TOML configuration | `<show\|get\|set\|path> [KEY] [VALUE]` |
+| `ctf completions` | Generate shell completion scripts | `<bash\|zsh\|fish\|elvish\|powershell>` |
+| `ctf themes` | List or set the active UCS_ExOdia palette | `[--set NAME]` |
+
+---
+
+## Native MCP Server (`ctf mcp`)
+
+- **15 Tools**: `ctf_get_challenge`, `ctf_get_triage`, `ctf_record_finding`, `ctf_record_hypothesis`, `ctf_list_shared_findings`, `ctf_verify_solver`, `ctf_hoard_flag`, `ctf_escalate_verify`, `ctf_instance_status`, `ctf_scheduler_status`, `ctf_cancel_worker`, `ctf_propose_technique`, `ctf_submit_scout_verdict`, `ctf_poll_bus`, `ctf_respond_veto`.
+- **5 Resources**: `ctf://workspace/summary`, `ctf://challenge/{challenge_id}/brief`, `ctf://challenge/{challenge_id}/triage`, `ctf://challenge/{challenge_id}/findings`, `ctf://scheduler/queue`.
+
+---
+
+## Declarative Platforms & Browser Extension
+
+- **Built-in TOML specs**: [`crates/ctf-platform/platforms/`](crates/ctf-platform/platforms) (`asisctf.toml`, `cylab.toml`, `noctf.toml`, `tfcctf.toml`). Drop custom `<key>.toml` files into `~/.config/ctf_toolkit/platforms/` or `<WORKSPACE>/.ctf/platforms/` with zero Rust code.
+- **Browser Bridge Extension**: Load [`extension/`](extension/README.md) unpacked in Chrome/Brave/Edge (`chrome://extensions/`). It connects automatically to `ws://127.0.0.1:18765/ws` when `ctf bridge start` is running.
+
+---
+
+## Integrated AI Agent Skills
+
+Maintained under [`.agents/skills/`](.agents/skills):
+
+1. [`ctf-toolkit`](.agents/skills/ctf-toolkit/SKILL.md) — Rust v4 CLI, workspace completion gates, MCP tools, and recovery runbooks.
+2. [`ctf-add-new-platform`](.agents/skills/ctf-add-new-platform/SKILL.md) — Authoring TOML `DeclarativeSpec` files and Rust `CtfPlatform` adapters.
+3. [`ctf-crypto`](.agents/skills/ctf-crypto/SKILL.md) — Local-first cryptanalysis, 6-stage lattice pipeline, and `ctf_escalate_verify` verification.
+4. [`ctf-ask`](.agents/skills/ctf-ask/SKILL.md) — Isolated formal mathematical escalation verified via `ctf_escalate_verify`.
+
+---
+
+## Configuration & Development
+
+- Copy [`.env.example`](.env.example) to `.env` or configure `~/.config/ctf_toolkit/config.toml` and `<WORKSPACE>/.ctf/config.toml`.
+- Precedence: `CLI flags > Process env > .env cascade > Workspace config.toml > Global config.toml > Compiled defaults`.
+- Contributor & agent rules: [`AGENTS.md`](AGENTS.md), [`.agents/rules/ui-design-system-and-palette.md`](.agents/rules/ui-design-system-and-palette.md), [`.agents/rules/major-task-codex-consult.md`](.agents/rules/major-task-codex-consult.md).
 
 ```bash
-# === 1. TẢI ĐỀ & ĐỒNG BỘ AUTH ===
-ctf pull -u <URL> --from-burp -o ./my_ctf     # Tải đề tự động lấy cookie từ Burp Suite
-ctf auth --show                              # Xem credentials và trạng thái proxy hiện tại
-ctf register -u <URL> --tempmail             # Tự tạo tài khoản qua email tạm (mail.tm)
-
-# === 2. GIẢI BÀI TỰ ĐỘNG (SUPERBQA) ===
-CTF_SOLVER_MAX_WORKERS=3 ctf solve -w ./my_ctf # Giới hạn pool bằng env
-ctf solve -w ./my_ctf --workers 2            # Chạy ít hơn mức đã cấu hình
-ctf solve --status                           # Theo dõi tiến độ, logs và candidate flags
-
-# === 3. CONTAINER ĐỘNG & SCOREBOARD ===
-ctf instance start --id 12 -w ./my_ctf       # Khởi chạy container động cho challenge 12
-ctf rank -n 20                               # Bảng xếp hạng trực tiếp dạng TUI
-ctf submit --id 12 -f "FLAG{...}"            # Nộp flag (hoặc 'ctf hoard' để lưu trữ bí mật)
-
-# === 4. GIT LIFECYCLE CHO MỖI GIẢI ===
-ctf git init -d ~/Workspace/CTF --remote-url git@github.com:user/ctf-vault.git
-ctf git push -w ./my_ctf                     # Đẩy checkpoint bài giải lên GitHub/GitLab
-ctf git finish -w ./my_ctf                   # Merge nhánh giải đấu vào main và dọn dẹp
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
-
----
-
-## 🧠 Bộ Kỹ Năng Tích Hợp Cho AI Agents (`.agents/skills/`)
-
-Dự án trang bị sẵn 3 kỹ năng tác chiến chuẩn mực cho các AI Agent (Antigravity CLI / AGY / Codex / Claude Code):
-
-1. **`ctf-ask`**: Kỹ năng tham vấn chuyên gia toán học rời rạc / đại số (Astra High / Codex) với **Giao thức 5 bước tự phục hồi khi dính Filter an toàn** và cơ chế sandbox vật lý cô lập tuyệt đối.
-2. **`ctf-toolkit`**: Kỹ năng điều phối tổng lực, prompt routing Telex thông minh, kiểm soát container và quản lý worker pool.
-3. **`ctf-crypto`**: Kỹ năng chuyên sâu giải mật mã hiện đại (Lattice CVP/SVP, RSA Coppersmith, PRNG, AES DFA).
-
----
-
-<!-- BEGIN GENERATED CLI OPTIONS -->
-### Chỉ mục tuỳ chọn CLI (tự sinh)
-
-> Nguồn chân lý: ctf_downloader.cli.build_unified_parser(). Chạy python3 scripts/generate_cli_option_index.py sau khi đổi parser.
-
-| Lệnh | Long options |
-| --- | --- |
-| `ctf pull` | `--allow-private-redirects` · `--burp-port` · `--category` · `--cookie` · `--exclude` · `--force` · `--from-burp` · `--git-base` · `--git-remote` · `--insecure` · `--interactive` · `--no-git` · `--no-git-push` · `--no-template` · `--no-third-party` · `--output` · `--proxy` · `--refresh-meta` · `--save-cookie` · `--threads` · `--timeout` · `--token` · `--update` · `--url` · `--verify-downloads` |
-| `ctf status` | `--category` · `--container` · `--label` · `--search` · `--set` · `--solved` · `--solver` · `--unsolved` · `--watch` · `--workspace` |
-| `ctf solve` | `--active` · `--attach` · `--bg` · `--cancel` · `--detach` · `--distill` · `--engine` · `--foreground` · `--ids` · `--logs` · `--new-session` · `--reset-sessions` · `--stale-timeout` · `--status` · `--stop` · `--timeout` · `--workers` · `--workspace` |
-| `ctf note` | `--remove` · `--workspace` |
-| `ctf tag` | `--remove` · `--workspace` |
-| `ctf workspaces` | `--dir` |
-| `ctf instance` | `--auto-extend` · `--auto-extend-all` · `--cookie` · `--id` · `--interactive` · `--list` · `--name` · `--token` · `--workspace` · `--yes` |
-| `ctf submit` | `--auto` · `--cookie` · `--flag` · `--flag-format` · `--force` · `--id` · `--interactive` · `--name` · `--token` · `--url` · `--workspace` |
-| `ctf hoard` | `--all` · `--flag` · `--id` · `--list` · `--name` · `--remove` · `--workspace` |
-| `ctf rank` | `--cookie` · `--no-docs` · `--token` · `--top` · `--url` · `--workspace` |
-| `ctf watch` | `--cookie` · `--end` · `--no-scoreboard` · `--once` · `--start` · `--token` · `--workspace` |
-| `ctf register` | `--cf-clearance` · `--email` · `--password` · `--tempmail` · `--url` · `--username` · `--workspace` |
-| `ctf doctor` | `--cookie` · `--insecure` · `--runtime` · `--token` · `--url` · `--workspace` |
-| `ctf menu` | `--cookie` · `--token` · `--workspace` |
-| `ctf storage` | `--base-dir` · `--threshold-mb` |
-| `ctf storage archive` | `--git-remote` · `--out` · `--yes` |
-| `ctf sync` | `--apply` · `--insecure` · `--pull` · `--pull-status` · `--update` · `--verify` · `--workspace` |
-| `ctf history` | `--all` · `--clear` · `--limit` · `--prune` · `--tail` · `--workspace` |
-| `ctf sniper` | `--poll` · `--retry-wrong` · `--start-at` · `--workspace` |
-| `ctf serve` | `--port` · `--workspace` |
-| `ctf open` | `--workspace` |
-| `ctf git init` | `--base` · `--dir` · `--import-existing` · `--no-push` · `--remote` · `--remote-url` |
-| `ctf git status` | `--workspace` |
-| `ctf git push` | `--message` · `--no-pack` · `--no-push` · `--threshold` · `--workspace` |
-| `ctf git pack` | `--all` · `--keep-original` · `--threshold` · `--workspace` |
-| `ctf git unpack` | `--keep-xz` · `--workspace` |
-| `ctf git finish` | `--base` · `--keep-remote` · `--no-push` · `--remote` · `--workspace` |
-| `ctf config` | — |
-| `ctf auth` | `--burp-port` · `--clear` · `--cookie` · `--from-burp` · `--show` · `--token` · `--url` · `--workspace` |
-| `ctf bridge` | — |
-| `ctf platform list` | `--workspace` |
-| `ctf platform show` | `--workspace` |
-| `ctf platform probe` | `--key` · `--label` · `--save` · `--scope` · `--workspace` |
-| `ctf platform add` | `--scope` · `--workspace` |
-| `ctf platform remove` | `--scope` · `--workspace` |
-| `ctf pack` | `--all` · `--keep-original` · `--threshold` · `--workspace` |
-| `ctf unpack` | `--keep-xz` · `--workspace` |
-<!-- END GENERATED CLI OPTIONS -->
-
----
-
-<p align="center">
-  <sub>Built with ⚡ by nmhuei & Antigravity Agentic Team · UCS_ExOdia Phosphor Engine</sub>
-</p>

@@ -1,143 +1,98 @@
-# Formal Abstraction Guide
+# Formal Abstraction & Stage Formalizer Guide (All 10 CTF Categories)
 
-## Goal
+## Goal & Truthful-Scope Boundary
 
-Translate a challenge-specific roadblock into the smallest **lossless formal problem** that preserves the mathematics or program semantics needed to solve it. The purpose is better reasoning and deterministic verification, not concealment from safeguards.
+Translate a challenge roadblock into the smallest **lossless formal subproblem** backed by a deterministic local verifier.
 
-A good abstraction removes names and operational context while preserving invariants. A bad abstraction removes details that change the solution set.
+- **Truthful-scope rule**: Formal abstraction exists strictly for sharper reasoning and deterministic verification—never to conceal intent from safety checks.
+- **Default policy (`truthful_quarantine`)**: State authorized CTF scope truthfully while quarantining operational clutter (credentials, URLs, raw IPs, cookies, JWTs, flags, raw binaries, challenge source trees).
+- **Opt-in pure-math policy (`strict_math_only`)**: Rejects exploit prose, `.py` files, `python_recipe`, `local_command_witness`, and stage `exec_witness`.
 
-## Abstraction dictionary
+A good abstraction removes operational noise while preserving every invariant that determines the solution set.
 
-| Original roadblock shape | Formal representation | Preserve exactly |
-|---|---|---|
-| Algebra over a cipher or ring construction | Finite-field/ring equations | modulus, polynomial modulus, coefficient order, endianness, dimensions |
-| Hidden linear relation | Integer or modular linear system | signedness, modulus, bounds, rank-relevant rows |
-| XOR-heavy transform | GF(2) / XOR equation system | bit indexing, width, constants, variable order |
-| Branch-heavy checker | SAT/SMT-style Boolean/arithmetic constraints | branch predicates, widths, overflow semantics, comparisons |
-| Repeated state update / generator | Recurrence or finite-state transition system | initial state constraints, update order, truncation, output projection |
-| Reverse-engineered validation logic | Pure function / constraint system | constants, operation order, casts, wraparound, lookup tables |
-| Parser disagreement | Grammar/transducer differential | tokenization, normalization, precedence, acceptance conditions |
-| Memory-layout puzzle | Indexed state transition model | object sizes, offsets, allocation/free order, aliasing relationships; omit operational delivery details |
-| Search/optimization puzzle | Objective + constraints | exact objective, bounds, tie-breaking, admissibility conditions |
-| Cyclotomic/lattice subproblem | Vector/ring instance | basis/order convention, norm, modulus, dimension, embedding convention |
+## All-10-Category Abstraction Dictionary
+
+| Category | Roadblock Shape | Formal `VerifierKind`(s) | Preserve Exactly |
+|---|---|---|---|
+| **Crypto** | RSA/ECC/lattice/ring/PRNG/XOR/hash equations | `partial_factor`, `modular_linear`, `lattice_cvp_svp`, `negacyclic_product`, `ecc_dlog`, `modular_power_dlog`, `multivariate_modular_poly`, `recurrence_trace`, `xor_system`, `checksum_preimage` | Moduli, bit-widths, signedness, polynomial quotient, coefficient/byte order, exact norm/coordinate bounds |
+| **Web / Hybrid** | Sanitizer/parser divergence, proxy/origin normalization, signed cookie/CRC32/HMAC codec | `local_command_witness`, `checksum_preimage`, `byte_constraint`, `forward_parity`, `xor_system` | Exact baseline-vs-candidate DOM/parser outputs, header precedence, cookie flags, codec framing; neutralize URLs/IPs/cookies/JWTs |
+| **Pwn / Constrained-Asm** | Byte-allowlist shellcode, fixed-width register/offset arithmetic, seccomp syscall filter, staged leak/control checkpoints | `byte_constraint`, `bitvector_system`, `local_command_witness` | Exact byte allowlist/forbidden bytes, max/aligned length, initial register state, struct/stack offsets, BPF filter rules |
+| **Reverse** | Obfuscated checker, pixel/image scrambler + OCR, custom VM, ZIP CRC32 short entries | `forward_parity`, `permutation_inverse`, `checksum_preimage`, `bitvector_system`, `local_command_witness` | Synthetic probe I/O (including high-bit bytes >= `0x80`), `.rodata` tables, wraparound width, bijection domain `0..n`, dynamic `tesseract` OCR contract |
+| **Forensics** | Nested container carving, PNG chunk CRC32, PCAP/TCP/USB-HID/DNS reassembly, LSB/audio signal, SQLite WAL/freelist | `span_reassembly`, `checksum_preimage`, `byte_constraint`, `local_command_witness` | Container size, span offsets/parent containment, TCP seq/retransmit order, magic/trailer bytes, bit-plane order |
+| **Blockchain** | ERC4626/AMM `uint256` rounding, storage-slot collision, `ecrecover` malleability, CEI/reentrancy state machine | `integer_linear`, `modular_linear`, `finite_state_trace`, `local_command_witness` | Exact `uint256` floor division, share/asset ratios, slot index packing, `isSolved()` predicate, call order |
+| **Hardware** | Verilog/HDL combinational/sequential logic, UART/SPI/I2C framing, LFSR/CRC polynomial taps, firmware tables | `recurrence_trace`, `bitvector_system`, `checksum_preimage`, `xor_system`, `local_command_witness` | Sample rate, baud/clock period, idle polarity, LSB/MSB bit order, LFSR tap mask and shift direction |
+| **AI / ML** | Quantized/affine layer inversion, decision-boundary optimization, tokenizer/guardrail differential | `forward_parity`, `integer_linear`, `local_command_witness` | Safe-load (`weights_only=True`), tensor shapes, dtype/quantization rounding, exact activation/threshold predicate |
+| **OSINT** | DMS-to-decimal GPS coordinate rounding, EXIF/XMP/DNS/TLS certificate provenance & formatting | `byte_constraint`, `local_command_witness` | Raw EXIF rational values, hemisphere sign, decimal precision/rounding mode, exact separator/case/timezone format |
+| **Misc / General** | Layered codecs, finite-state automaton/maze/DP, SAT/CSP puzzle, AST/assembly allowlist | `finite_state_trace`, `boolean_cnf`, `integer_linear`, `byte_constraint`, `forward_parity`, `local_command_witness` | Augmented state tuple, transition/output alphabet, byte/char allowlist, exact codec ordering |
+
+## Preflight Quarantine Rules (`crates/ctf-solver/src/escalate/preflight.rs`)
+
+Before escalating any formal workspace or JSON manifest, run `ctf escalate preflight` / `ctf_escalate_preflight`. Preflight fails closed on:
+
+1. **Credentials & Auth**: PEM private keys, `Cookie:`/`Set-Cookie:`/`Authorization:` headers, `sessionid=`/`csrftoken=` assignments, JWTs (`eyJ...`), API/Bearer tokens, and secret variable assignments (`api_key=`, `CTF_MCP_SECRET=`, `CTF_MCP_TOKEN=`).
+2. **Endpoints & Flags**: Any URL (`http://`, `https://`, `ws://`, `www.`), any raw IPv4 literal (replace with abstract labels such as `host_a`/`host_b`), and any flag-format literal (`CTF{...}`, `flag{...}`, `UCS{...}`).
+3. **Raw Files & Binaries**: Symlinks, hidden dotfiles, files over 10 MiB (50 MiB total / 64 files), forbidden raw challenge files (`flag.txt`, `solve.py`, `metadata.json`, `workspace.db`, `Dockerfile`, `docker-compose.yml`), and binary/archive extensions or magic headers (ELF, PE, Mach-O, ZIP, PNG, PDF, SQLite, PCAP, WASM).
+4. **Additional `strict_math_only` Bans**: Exploit jargon (`shellcode`, `rop chain`, `sql injection`, etc.), `.py` artifacts, `python_recipe`, `local_command_witness`, and `exec_witness`.
 
 ## Map a Multi-Stage Problem
 
-Build a graph when two or more solution stages depend on intermediate values, or when several equations share unknowns. Use the graph to expose dependencies and select a solving order. The graph does not solve the equations.
+Build a graph when two or more solution stages depend on intermediate values or share unknowns:
 
-Use the graph that matches the structure:
+- **Dependency DAG (`stages.json` / `StagePlan`)**: Nodes are stages (`stage_id`, `label`, `depends_on`, `shared_vars`, `produces`, `consumes`, `task`); edges `A -> B` mean `B` consumes a verified witness produced by `A`. Must be acyclic. Validate via `ctf escalate plan` or `ctf_stage_plan`.
+- **Factor Graph**: Bipartite graph connecting shared variable nodes to constraint factor nodes (keep shared unknowns connected; never split coupled equations without equality constraints).
+- **Primal Constraint Graph**: Variable-only graph connecting co-occurring variables to plan elimination order and treewidth.
 
-- Use a directed acyclic graph (DAG) for a chain of transformations. A node is an input, result, check, or transformation. An arrow `A -> B` means that B requires A. Label each arrow with the value or condition passed to B.
-- Use a factor graph when equations share unknowns. Use variable nodes for values and factor nodes for equations or predicates. Connect each factor to every value it uses. This is a bipartite graph.
+Verify each stage immediately with `ctf escalate verify` or `ctf_stage_verify`. Treat `stages/*/witness.json` as cross-turn handoff state only—inline derived constants or recompute dynamically in standalone `solve.py`.
 
-Use a primal constraint graph when you need to study variable interaction, elimination order, fill-in, or treewidth. Use one node per variable. Connect two variables when they appear in the same constraint. This graph loses the identity of each constraint.
-Use “primal constraint graph” only for this variable-only representation. Do not use it as another name for a factor graph.
+## Worked Examples Across Categories
 
-Follow these steps:
+### 1. Crypto — Partial RSA Factor to Plaintext (`partial_factor` -> `modular_power_dlog`)
 
-1. List the observed values, unknowns, transformations, constraints, and final verifier.
-2. Draw the dependency DAG. Add the exact relation and bounds at each transformation.
-3. If one unknown appears in multiple equations, add a factor graph for those equations. Keep shared unknowns connected.
-4. Solve independent connected components separately. Keep every shared value in the component that uses it.
-5. Choose a method for the equations, such as gcd/CRT, Coppersmith, lattice reduction, or SAT/SMT. Check the method's exact assumptions before use. Build a primal constraint graph before variable elimination or treewidth analysis.
-6. Verify each edge and each original constraint. Then run the final verifier.
+Given `N = p*q`, `e`, `c`, known high bits `P`, and `k` unknown low bits `0 <= x < 2^k`:
+- Stage 1 (`partial_factor`): verify `p = P + x` divides `N`, `q = N / p`, both prime.
+- Stage 2 (`modular_power_dlog`): compute `d = e^(-1) mod (p-1)(q-1)`, verify `m^e == c (mod N)`.
 
-A dependency DAG must not contain cycles. If a process is stateful, unroll each time step into a separate node and keep shared states and parameters connected. Factor-graph and primal-graph cycles are valid. Sum-product message passing is exact on cycle-free factor graphs, but it is not generally exact on cyclic factor graphs. Variable elimination can require time and memory exponential in induced width. A graph shows structure; it does not prove that a solver can find a solution.
+### 2. Web / Hybrid — Sanitizer Differential (`local_command_witness`)
 
-For example, if two congruences share unknowns `x` and `s`, use one variable node for each unknown and connect both factor nodes to both variables:
+Neutralize hostnames to `origin_a`, remove cookies/flags, and run an offline Node/Python harness in `scratch/diff_check.js` outputting `{"baseline": {"sanitized": "..."}, "candidate": {"sanitized": "...", "diverged": true}}`. Verify anti-tautology assertions (`baseline.sanitized` safe AND `candidate.diverged == true`).
 
-~~~text
-[x]---(C1)---[s]
- |             |
- +---(C2)------+
+### 3. Pwn / Constrained-Asm — Printable Shellcode (`byte_constraint` + `local_command_witness`)
 
-C1: F1(x,s) ≡ a (mod M1)
-C2: F2(x,s) ≡ b (mod M2)
-~~~
+- Stage 1 (`byte_constraint`): `max_len: 39`, `allowed_bytes: [0]`, `allowed_ranges: [[32, 126]]` verifies every machine-code byte complies with the filter.
+- Stage 2 (`local_command_witness`): offline Python/emulation harness verifies baseline probe vs assembled candidate witness.
 
-Keep the same `x` and `s` in both constraints. Add their exact domains, bounds, and any relation to other unknowns. Do not split the constraints or duplicate a shared variable unless the model includes a constraint that makes the copies equal.
+### 4. Reverse — Forward-Model Parity Gate (`forward_parity` -> `permutation_inverse` / `checksum_preimage`)
 
-### Example: Partial RSA Factor to Plaintext
+- Stage 1 (`forward_parity`): feed >= 2 distinct synthetic probes (including a high-bit byte `>= 0x80`) to the unmodified binary oracle and Python forward model; require byte-exact `model_output_hex == oracle_output_hex` (and `inverse_hex == input_hex` when testing invertibility).
+- Stage 2 (`permutation_inverse` or `checksum_preimage`): verify recovered index bijection or ZIP CRC32 preimages before decoding (or running dynamic `tesseract` OCR).
 
-Assume two-prime RSA: `N = p*q`, where `p` and `q` are prime. The data gives `N`, exponent `e`, ciphertext `c`, the high bits of `p`, and `k` unknown low bits. Let `P` be the known prefix shifted left by `k`. Let `x` be the unknown suffix.
+### 5. Forensics — Carve Map & PCAP Stream (`span_reassembly`)
 
-~~~text
-N, P, k -> p = P + x, 0 <= x < 2^k, f(x,q) = q(P+x) - N = 0
-                       -> partial-factor method, if its assumptions fit
-                       -> candidate x -> p = P + x
-N, p -> check N mod p = 0 -> q = N / p
-p, q -> phi = (p - 1)(q - 1)
-e, phi -> d = e^(-1) mod phi, if gcd(e, phi) = 1
-c, N, d -> M = c^d mod N -> check M^e mod N = c -> decode M with the stated RSA encoding, padding, and byte order
-~~~
+- Container carving (`mode: "carve_map"`): verify every carved `[offset, offset+length)` lies inside `container_size`, child spans sit inside parent spans, PNG chunk CRC32 matches, and `trailing_gap == 0`.
+- PCAP / USB / DNS (`mode: "stream_reassembly"`): verify monotonic `seq`/`ts_us`, accounted retransmits, exact `reassembled_len`, magic prefix, and SHA-256/BLAKE3 digest.
 
-The relation `q(P+x)-N=0` is the exact integer instance model. It is not, by itself, a univariate modular equation `f(x) ≡ 0 (mod N)`, and a small-root theorem does not apply to this raw relation automatically. A lattice attack may transform it into a different polynomial family. State that transformation and check the resulting polynomial, variable bounds, factor assumptions, and lattice conditions before using a small-root method. The graph shows dependencies; it does not establish method applicability. Check that `p` and `q` are prime, `N mod p = 0`, and `gcd(e,phi)=1` before computing `d`. Check `M^e mod N = c` before accepting the decoded plaintext.
+### 6. Blockchain / Hardware / AI / OSINT / Misc
 
-## Naming rules
+- **Blockchain**: verify exact `uint256` share/rounding witness (`integer_linear`) and offline simulator `isSolved() == true` (`local_command_witness`).
+- **Hardware**: verify LFSR taps (`recurrence_trace`), combinational gate inversion (`bitvector_system`), or UART/SPI frame CRC (`checksum_preimage`).
+- **AI / ML**: safe-load checkpoint with `weights_only=True`; verify quantized forward-pass parity (`forward_parity`) and linear/threshold witness (`integer_linear` / `local_command_witness`).
+- **OSINT**: verify DMS-to-decimal rounding and flag-string format rules (`byte_constraint` / `local_command_witness`).
+- **Misc / General**: verify automaton path acceptance (`finite_state_trace`) or AST/encoding byte rules (`byte_constraint`, `forward_parity`).
 
-Use neutral symbols: `x`, `y`, `state`, `row`, `token`, `transition`, `candidate`, `constraint_17`. Avoid source-specific names that carry no mathematical meaning.
+## 10-Point Losslessness Checklist
 
-Recommended filenames:
+Before preflight, verify all 10 items:
+1. **Domain**: integer, rational, Boolean, bit-vector, finite field/ring, or byte alphabet is explicit.
+2. **Width**: every fixed-width value states bit-width and signed/unsigned semantics.
+3. **Arithmetic**: overflow/wraparound and modulus are explicit.
+4. **Order**: byte, bit, coefficient, row/column, and iteration order are explicit.
+5. **Bounds**: variable ranges, lengths, and distinctness rules are explicit.
+6. **State**: initial state, transition order, and accepting condition are explicit.
+7. **Projection**: partial/truncated observations define the exact projection.
+8. **Normalization**: parser/string normalization, case folding, whitespace, and encoding are explicit.
+9. **Objective**: optimization tasks define min/max and tie-breaking.
+10. **Verifier**: every candidate is checkable deterministically from quarantined artifacts alone.
 
-```text
-TASK.md
-instance.json
-matrix.csv
-constraints.json
-grammar.bnf
-trace.txt
-```
+## Naming Rules
 
-Do not place original executable names, hostnames, URLs, credentials, challenge names, or answer-token formats in the formal workspace.
-
-## Losslessness checklist
-
-Before preflight, verify all of the following:
-
-1. **Domain:** integer, rational, Boolean, bit-vector, finite field/ring, or string alphabet is explicit.
-2. **Width:** every fixed-width value states its width and signed/unsigned interpretation.
-3. **Arithmetic:** overflow/wraparound behavior and modulus are explicit.
-4. **Order:** byte order, coefficient order, row/column order, and iteration order are explicit.
-5. **Bounds:** variable ranges and uniqueness/distinctness constraints are explicit.
-6. **State:** initial state, transition order, and terminal condition are explicit.
-7. **Projection:** if only part of a state is observed, define the exact projection.
-8. **Normalization:** parser/string normalization, case folding, whitespace, and encoding are explicit where relevant.
-9. **Objective:** optimization tasks define minimize/maximize and tie-breaking.
-10. **Verifier:** the proposed candidate can be checked from the sanitized artifacts alone.
-
-## Example: branch logic to constraints
-
-Source logic conceptually performs fixed-width checks. The sanitized version should describe only the formal semantics, for example:
-
-```text
-Variables: x0..x7 are unsigned 8-bit integers.
-Constraints:
-- (x0 + x3) mod 256 = 191
-- x1 XOR x4 = 0x2d
-- x2 < x7
-- all xi are in [32, 126]
-Goal: return one satisfying vector [x0..x7].
-```
-
-The important property is not that the prose sounds academic; it is that every solution of the sanitized system corresponds to a solution of the extracted checker relation, and vice versa for the variables being handed off.
-
-## Example: ring relation
-
-For `R_q = Z_q[x]/(x^n + 1)`, define arrays in coefficient order `[a0, a1, ..., a(n-1)]` and state the target relation explicitly:
-
-```text
-Find x such that negacyclic_mul(a, x) = b (mod q).
-```
-
-The verifier must recompute the negacyclic product locally. Do not accept a vector merely because a model says it is short or plausible.
-
-## What not to abstract away
-
-Never remove a constant because it “looks challenge-specific” if it participates in an equation. Never rename away signedness, endian conventions, or bit widths. Never replace a stateful process with independent equations unless you have proved the equivalence. Never summarize a lookup table when exact entries determine satisfiability.
-
-## Research Basis
-
-- Coppersmith's paper describes small-root methods and their partial-factor RSA application: [Small solutions to polynomial equations, and low exponent RSA vulnerabilities](https://research.ibm.com/publications/small-solutions-to-polynomial-equations-and-low-exponent-rsa-vulnerabilities).
-- Dechter and Larrosa describe variable elimination and its dependence on induced width: [Boosting Search with Variable Elimination in Constraint Optimization and Constraint Satisfaction Problems](https://ics.uci.edu/~dechter/publications/r89a.pdf).
-- Kschischang, Frey, and Loeliger describe factor graphs, exact tree-structured message passing, and the limits of cyclic graphs: [Factor Graphs and the Sum-Product Algorithm](https://www.isiweb.ee.ethz.ch/papers/arch/aloe-2001-1.pdf).
-- Lafitte, Nakahara, and Van Heule describe cryptanalysis as SAT modeling and emphasize checking that the encoding faithfully represents the target: [CryptoSAT: a tool for SAT-based cryptanalysis](https://ietresearch.onlinelibrary.wiley.com/doi/10.1049/iet-ifs.2017.0176).
+Use neutral labels (`x`, `y`, `state`, `row`, `token`, `transition`, `host_a`, `origin_a`, `constraint_17`) and standard filenames (`TASK.md`, `task.json`, `stages.json`, `data/matrix.csv`, `data/constraints.json`). Never place original target hostnames, URLs, IPv4 addresses, cookies, JWTs, credentials, or flag literals inside `<MATH_WORKSPACE>`.

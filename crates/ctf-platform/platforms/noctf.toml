@@ -1,0 +1,78 @@
+key = "noctf"
+display_name = "noCTF"
+throttle_secs = 2.0
+html_markers = [
+    "<title>noCTF</title>",
+    "noctf",
+    "k17ctf",
+]
+cookie_hints = []
+url_patterns = [
+    "k17ctf",
+    "noctf",
+]
+
+[capabilities]
+dynamic_container = false
+scoreboard = true
+rules_via_api = true
+notices = false
+register = false
+
+[api_routing]
+scoreboard_prefix_to_api_dash = true
+
+[probe]
+path = "/info"
+expect_json_array = false
+required_keys = ["data"]
+any_keys = ["data.start_time", "data.end_time", "data.rules", "data.divisions"]
+allowed_statuses = [200]
+
+[endpoints]
+auth_check = "/user/me"
+challenges = "/challenges"
+challenge_detail = "/challenges/{id}"
+submit = "/challenges/{id}/solves"
+scoreboard = "/scoreboard/divisions/1"
+rules = "/info"
+event_times = "/info"
+
+[mapping]
+challenges_root = "coalesce(data.challenges, data, challenges)"
+detail_root = "data"
+id = "id"
+name = "coalesce(title, slug)"
+category = "tags.categories"
+points = "value"
+description = "description"
+author = "tags.author"
+solved = "solved_by_me"
+solves_count = "solve_count"
+files = "metadata.files"
+file_url_expr = "url"
+file_name_expr = "filename"
+hints = "metadata.hints.*"
+
+[submit]
+method = "POST"
+content_type = "json"
+flag_param = "data"
+status_expr = "data.status"
+message_expr = "coalesce(error.message, message)"
+
+[scoreboard]
+mode = "json"
+root_expr = "data.entries"
+rank_expr = "rank"
+team_id_expr = "team_id"
+team_expr = "coalesce(team_name, name)"
+score_expr = "score"
+
+[rules]
+mode = "json"
+expr = "data.rules"
+
+[event_times]
+start_expr = "coalesce(data.start_time, data.start)"
+end_expr = "coalesce(data.end_time, data.end)"

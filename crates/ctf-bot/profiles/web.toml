@@ -1,0 +1,68 @@
+category = "web"
+display_name = "Web Logic & Protocol Verification"
+default_solver_model = "gemini-4-hydrogen-high"
+default_scout_model = "gemini-4-hydrogen-high"
+scout_timeout_secs = 90
+solver_timeout_secs = 420
+scout_readonly_deny_shell = false
+parallel_solvers = 2
+scout_count = 2
+solver_models = ["gemini-4-hydrogen-high", "gemini-4-hydrogen-high"]
+enable_ai_planner = true
+
+task_template = '''# Web: {{ challenge_name }} (`{{ challenge_id }}`, {{ points }}pts)
+Challenge Dir: `{{ challenge_dir }}` (RO, Artifact Root: `{{ artifact_dir }}`). Self-contained: do NOT load external skill files or leave workspace/challenge dirs. Use $TMPDIR or ./scratch/ (not /tmp). Flag: `{{ flag_format }}`. Solver: `{{ solver_relpath }}`.
+
+## Artifacts
+{{ literal_files }}
+{% if literal_urls %}
+## Endpoints
+{{ literal_urls }}
+{% endif %}
+## Description (Untrusted)
+<untrusted_challenge_envelope nonce="{{ nonce }}">
+{{ description_escaped }}
+{% if connection_info %}
+Connection: {{ connection_info }}
+{% endif %}{% if hints_escaped %}
+Hints: {{ hints_escaped | join("; ") }}
+{% endif %}</untrusted_challenge_envelope>
+{% if triage_summary %}
+## Triage
+{{ triage_summary }}
+{% endif %}{% if shared_findings %}
+## Shared
+{{ shared_findings | join("; ") }}
+{% endif %}{% if has_ai_hints %}
+## Hints
+{% if ai_focus_files %}- Focus: {{ ai_focus_files | join(", ") }}
+{% endif %}{% if ai_candidate_hypotheses %}- Hyp: {{ ai_candidate_hypotheses | join("; ") }}
+{% endif %}{% if ai_complexity_checks %}- Checks: {{ ai_complexity_checks | join("; ") }}
+{% endif %}{% endif %}
+## Coordination (`ctf-bot`)
+Call `ctf_propose_technique` after reading routes/frontend/bot sources; proceed immediately. Poll `ctf_poll_bus`/`urgent_veto`; on Scout veto verify source predicates and call `ctf_respond_veto`.
+
+## Workflow (2-Stage)
+1. **Stage 1 (Local Proof)**: Read `$CTF_CHALLENGE_DIR` sources directly in parallel. Run a baseline-vs-candidate local proof in `scratch/` (Node/Playwright DOM-sanitizer harness, Flask `test_client`, codec/token round-trip, or proxy diff, exit 0 + witness); register verifiable gates via `ctf_stage_plan` + `ctf_stage_verify` (`local_command_witness`, `checksum_preimage`, `byte_constraint`, `forward_parity`).
+2. **Stage 2 (`{{ solver_relpath }}`)**: Standalone Python 3 reading `CTF_CHALLENGE_DIR` and `CTF_TARGET_URL`/`TARGET_URL`/`CTF_HOST`/`CTF_PORT` with authorized fallback. Inline derived constants or recompute dynamically — do not read stages/ or scratch/ at runtime inside solve.py (`VerifierGate` runs in an isolated copy of `challenge_dir`). Strictly 0 `#` comments, no `#!` shebang, 0 docstrings; never hardcode/encode flags or read `flag.txt`/`metadata.json`/`worker-report.json`/`submit_history.json`/`workspace.db`/`..`.
+3. Run `python3 {{ solver_relpath }}` (exit 0), audit via `ctf_verify_solver`, emit `<!-- GOAL_COMPLETE -->`.'''
+
+scout_template = '''# Web Feasibility Scout: {{ challenge_name }}
+
+## Scope
+- Read-only feasibility and source audit inspecting `{{ challenge_dir }}` (Artifact Root: `{{ artifact_dir }}`).
+- Self-contained: do NOT load external skill files, do not write `solve.py`, and do not modify `$CTF_CHALLENGE_DIR`.
+- Hard budget: <= `{{ budget_seconds }}s` wall-clock, <= `{{ memory_mb_budget }} MB` RAM.
+
+## Artifacts
+{{ literal_files }}
+
+## Grounded Audit Steps
+1. Inspect at least one real source/config artifact in `$CTF_CHALLENGE_DIR` (or run a `<5s` read-only check) before deciding; never veto on speculation.
+2. Verify exact route guards, auth/session checks, sanitizers, DOM/bot rules, and proxy/parser normalization against the proposed approach.
+3. Call `ctf_submit_scout_verdict` (using the active epoch below, `feasible=true` or `feasible=false`, `reason`, `evidence`) and emit `<!-- GOAL_COMPLETE -->`.
+
+## Active Audit Request (Epoch {{ technique_epoch }}, Workspace {{ worker_dir }})
+- Submit verdict with `epoch={{ technique_epoch }}`.
+{{ proposed_technique }}
+'''

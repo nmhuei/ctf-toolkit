@@ -1,0 +1,31 @@
+[package]
+name = "ctf-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ctf-core.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+http.workspace = true
+url.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+psl.workspace = true
+cookie.workspace = true
+tokio-tungstenite.workspace = true
+dashmap.workspace = true
+subtle.workspace = true
+chrono.workspace = true
+rand.workspace = true
+tracing.workspace = true
+libc.workspace = true

@@ -1,0 +1,178 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ctf-core",
+    "crates/ctf-storage",
+    "crates/ctf-net",
+    "crates/ctf-platform",
+    "crates/ctf-download",
+    "crates/ctf-ops",
+    "crates/ctf-solver",
+    "crates/ctf-bot",
+    "crates/ctf-tui",
+    "crates/ctf-cli",
+]
+
+[workspace.package]
+version = "4.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+[workspace.dependencies]
+ctf-core = { path = "crates/ctf-core" }
+ctf-storage = { path = "crates/ctf-storage" }
+ctf-net = { path = "crates/ctf-net" }
+ctf-platform = { path = "crates/ctf-platform" }
+ctf-download = { path = "crates/ctf-download" }
+ctf-ops = { path = "crates/ctf-ops" }
+ctf-solver = { path = "crates/ctf-solver" }
+ctf-bot = { path = "crates/ctf-bot" }
+ctf-tui = { path = "crates/ctf-tui" }
+
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "io-std", "io-util", "net", "time", "sync", "process", "signal", "fs"] }
+tokio-util = "0.7"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2.3"
+thiserror = "2.0.21"
+bytes = "1"
+url = { version = "2", features = ["serde"] }
+http = "1"
+regex = "1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+base64 = "0.23.1"
+hex = "0.4"
+rand = "0.10.4"
+dashmap = "6.2.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+subtle = "2.6.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "smallvec", "env-filter"] }
+rayon = "1"
+tempfile = "3"
+libc = "0.2"
+shlex = "2.0.1"
+schemars = "1.2.3"
+
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
+chacha20poly1305 = { version = "0.11.0", features = ["getrandom", "zeroize"] }
+aes-gcm = { version = "0.11.1", features = ["getrandom", "zeroize"] }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "getrandom", "zeroize"] }
+sha2 = "0.11.3"
+hmac = "0.13.0"
+blake3 = "1.8.9"
+imara-diff = "0.2.0"
+
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream", "gzip", "brotli", "deflate", "form"] }
+psl = "2.1.271"
+cookie = "0.18.3"
+tokio-tungstenite = "0.30.0"
+scraper = { version = "0.29.0", default-features = false, features = ["errors"] }
+htmd = "0.7.0"
+
+object = { version = "0.41.0", default-features = false, features = ["read_core", "elf", "pe", "macho", "wasm"] }
+infer = "0.22.0"
+zstd = { version = "0.14.5", default-features = false, features = ["zstdmt"] }
+lzma-rust2 = { version = "0.25.0", default-features = false, features = ["std", "xz", "optimization"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs", "zstd", "lzma", "xz"] }
+tar = { version = "0.4.46", default-features = false }
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "fuel", "multi_template", "serde", "std_collections"] }
+ignore = "0.4.35"
+grep-searcher = "0.1.18"
+grep-regex = "0.1.15"
+aho-corasick = "1"
+globset = "0.4"
+
+dashu-int = "0.6.2"
+landlock = "0.4.8"
+rustpython-ruff_python_parser = "=0.16.5"
+rustpython-ruff_python_ast = "=0.16.5"
+
+clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "color", "wrap_help"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
+anstream = "1.0.1"
+owo-colors = "4.4.2"
+comfy-table = { version = "8.0.1", default-features = false }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+nucleo-matcher = "0.3.1"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+unicode-normalization = "0.1"
+notify-debouncer-mini = "0.8.0"
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+
+[profile.release.package.blake3]
+opt-level = 3
+
+[profile.release.package.zstd-sys]
+opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3
+
+[profile.release.package.lzma-rust2]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.aes-gcm]
+opt-level = 3
+
+[profile.release.package.dashu-int]
+opt-level = 3
+
+[profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.aho-corasick]
+opt-level = 3
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release.package.serde_json]
+opt-level = 3
+
+[profile.release.package.object]
+opt-level = 3
+
+[profile.release.package.grep-searcher]
+opt-level = 3
+
+[profile.dist]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

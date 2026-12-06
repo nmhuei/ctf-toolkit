@@ -1,73 +1,45 @@
 ---
 name: ctf-add-new-platform
-description: Use when you add or test support for a CTF platform that the toolkit does not support.
+description: Use when ctf pull cannot identify or interact with an authorized CTF platform and you need to author, register, or test a Rust v4 TOML DeclarativeSpec or CtfPlatform adapter.
 ---
 
-# Add CTF Platform Support
+# Add CTF Platform Support (Rust v4)
 
-Use this skill when ctf pull cannot identify or use an authorized platform.
+Use when `ctf pull` fails to detect or interact with an authorized CTF platform.
 
-Read the current platform schemas and adapter code before you change them. Do not assume that every platform uses one API format.
+## 1. Inspect the Target First
 
-## Probe the Platform
+Probe detection and auth headers with the Rust CLI (pass credentials via `-c` or `-t`):
 
-The probe command takes the URL as a positional argument. It has no -u or -c option.
+```bash
+ctf doctor <URL> -c <COOKIE|RAW_HTTP|FILE> -w <WORKSPACE>
+```
 
-~~~bash
-ctf platform probe <URL>
-~~~
+Inspect live API responses and HTML markers carefully before authoring a spec. Verify every endpoint path, JSON field path, pagination shape, CSRF header, and attachment URL rule.
 
-To save a JSON schema in one workspace, use:
+## 2. Choose the Implementation Path
 
-~~~bash
-ctf platform probe <URL> --save --scope workspace -w <WORKSPACE>
-~~~
+- **Path A — Declarative TOML `DeclarativeSpec` (Preferred, zero Rust code)**:
+  - Built-in specs: `crates/ctf-platform/platforms/<key>.toml` (embedded in `crates/ctf-platform/src/declarative/{mod.rs, spec.rs}` via `include_str!` and `load_builtin_specs()`).
+  - Global user override: `~/.config/ctf_toolkit/platforms/<key>.toml`.
+  - Workspace override: `<WORKSPACE>/.ctf/platforms/<key>.toml`.
+  - Precedence: Built-in -> Global -> Workspace (`load_specs_registry()`).
+  - Keep TOML files **zero-comment** and validate JSON paths with `JsonExpr` (`a.b.0`, `*`, `coalesce(...)`, `sum(...)`, `all(...)`, `any(...)`).
 
-Do not put cookies or tokens in the command. Configure auth with ctf auth or the supported local credential store.
+- **Path B — Rust `CtfPlatform` Trait Adapter** (only when custom crypto, PoW, non-REST protocols, or bespoke auth are required):
+  - Add `crates/ctf-platform/src/adapters/<key>.rs`, export in `crates/ctf-platform/src/adapters/mod.rs`, and wire into `PlatformDetector` (`crates/ctf-platform/src/detector.rs`).
+  - Implement `CtfPlatform` (`crates/ctf-platform/src/traits.rs`): `info`, `authenticate`, `fetch_challenges`, `submit_flag`, plus optional overrides (`fetch_challenge_detail`, `fetch_scoreboard`, `fetch_notices`, `fetch_rules`, `fetch_event_times`, `start_instance`, `stop_instance`, `extend_instance`, `instance_status`, `register`).
+  - Follow workspace invariants: **zero comments** in `.rs`/`.toml` files and strict clippy lints (`unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `indexing_slicing` denied).
 
-Treat probe output as a candidate. Check each endpoint, response field, and attachment rule against the authorized platform.
+## 3. Test Locally Before Live Use
 
-## Choose an Adapter
+```bash
+cargo test -p ctf-platform
+```
 
-Use a JSON definition when the platform maps cleanly to the existing schema.
+- Test `DeclarativeSpec::from_toml_str` and mock loopback HTTP responses; never submit test flags to a live platform.
+- Never hardcode event years, temporary domains, or credentials in adapter logic.
+- When authorized, verify live pull safely: `ctf pull <URL> --platform <KEY> --no-download -w <WORKSPACE>`.
 
-~~~bash
-python3 scripts/scaffold_platform.py -k <KEY> -l "<LABEL>" -t json -s workspace -w <WORKSPACE>
-~~~
-
-The script creates a JSON definition and a test file. Check both paths before you edit. The default scope is builtin. Use workspace or global only when the user requests that scope.
-
-Use a Python adapter when the platform needs custom response parsing or request behavior.
-
-~~~bash
-python3 scripts/scaffold_platform.py -k <KEY> -l "<LABEL>" -t python
-~~~
-
-The script creates an adapter, adds its import to the registry, and creates a test file. It changes toolkit source files. Make this change only when the user asked you to add platform support.
-
-The adapter implements these required methods from BasePlatform:
-
-- authenticate
-- fetch_challenges
-- get_full_file_url
-- submit_flag
-
-Follow the template. Use solved_by_me and self.base_url where they match the model and base class.
-
-## Test and Verify
-
-Run the generated test:
-
-~~~bash
-pytest tests/test_platform_<KEY>.py
-~~~
-
-Read the diff. Keep tests local and mock HTTP requests. Do not submit a test flag to a live platform.
-
-Run ctf pull against a live platform only when the user authorizes the request. Report the exact workspace, result, and any missing schema fields.
-
-## Keep Facts Accurate
-
-Do not claim that probe output proves full platform support. Do not claim that one adapter path fits a fixed percentage of platforms.
-
-Read references/platform_authoring.md for the JSON schema and adapter details.
+## Reference
+- [../ctf-toolkit/references/platform_authoring.md](../ctf-toolkit/references/platform_authoring.md) — full TOML `DeclarativeSpec` schema and `CtfPlatform` trait contract

@@ -88,3 +88,17 @@ core.*
 /trace_output.txt
 /work/
 /scratch/
+
+cookie.txt
+/target/
+
+# CTF Toolkit v4 runtime state, SQLite, vaults, bridge, and worker MCP configs
+.ctf/
+.ctf-bot/
+*.db
+*.db-wal
+*.db-shm
+*.vault
+bridge.sock
+bridge.token
+**/.agents/mcp_config.json

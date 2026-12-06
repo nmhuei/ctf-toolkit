@@ -1,363 +1,1362 @@
 #compdef ctf
-# -*- shell-script -*-
-# zsh completion cho `ctf` (ctf-toolkit) — sinh theo argparse của
-# ctf_downloader/cli.py: subcommands + flag chính mỗi lệnh.
-# Cài đặt: fpath=(<repo>/completions $fpath); autoload -Uz compinit && compinit
+
+autoload -U is-at-least
 
 _ctf() {
-    local -a global_opts=(
-        '(-v --version)'{-v,--version}'[show version]'
-        '(-i --interactive)'{-i,--interactive}'[launch full interactive CTF console]'
-        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories'
-    )
+    typeset -A opt_args
+    typeset -a _arguments_options
+    local ret=1
 
-    _arguments -C \
-        $global_opts \
-        '1:cmd:->cmds' \
-        '*::arg:->args'
+    if is-at-least 5.2; then
+        _arguments_options=(-s -S -C)
+    else
+        _arguments_options=(-s -C)
+    fi
+
+    local context curcontext="$curcontext" state line
+    _arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+":: :_ctf_commands" \
+"*::: :->ctf" \
+&& ret=0
+    case $state in
+    (ctf)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:ctf-command-$line[1]:"
+        case $line[1] in
+            (doctor)
+_arguments "${_arguments_options[@]}" : \
+'-c+[Session cookie string, raw HTTP request, or cookie file path]:COOKIE:_default' \
+'--cookie=[Session cookie string, raw HTTP request, or cookie file path]:COOKIE:_default' \
+'-t+[API authentication token]:TOKEN:_default' \
+'--token=[API authentication token]:TOKEN:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--runtime[Check local runtime tools and workspace health]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::url -- Optional platform URL to probe:_default' \
+&& ret=0
+;;
+(pull)
+_arguments "${_arguments_options[@]}" : \
+'-c+[Session cookie string, raw HTTP request, or cookie file path]:COOKIE:_default' \
+'--cookie=[Session cookie string, raw HTTP request, or cookie file path]:COOKIE:_default' \
+'-t+[API authentication token]:TOKEN:_default' \
+'--token=[API authentication token]:TOKEN:_default' \
+'--platform=[Force a specific platform adapter key]:KEY:_default' \
+'--verify=[Attachment integrity verification mode (fast, normal, strict)]:MODE:_default' \
+'--flag-format=[Explicit flag format regex override]:REGEX:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--no-download[Skip downloading challenge attachments]' \
+'--no-triage[Skip automated binary/container/web triage]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::url -- CTF platform URL (defaults to workspace recorded platform URL):_default' \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+'-c+[Filter by canonical or raw category]:CATEGORY:_default' \
+'--category=[Filter by canonical or raw category]:CATEGORY:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--unsolved[Show only unsolved challenges]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(submit)
+_arguments "${_arguments_options[@]}" : \
+'--flag-format=[Explicit flag format regex override]:REGEX:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--force[Bypass duplicate-history confirmation guard]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':challenge -- Challenge ID, slug, or name:_default' \
+':flag -- Flag string to submit:_default' \
+&& ret=0
+;;
+(hoard)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--list)--remove[Remove the hoarded flag for the challenge]' \
+'(--remove)--list[List all hoarded flags in the workspace]' \
+'--force[Overwrite an existing hoarded flag]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::challenge -- Challenge ID, slug, or name:_default' \
+'::flag -- Flag string to store locally:_default' \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+'-i+[Polling interval in seconds]:SECS:_default' \
+'--interval=[Polling interval in seconds]:SECS:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--no-keepalive[Disable automatic container keepalive renewal]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(instance)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--approve-rotate[Approve rotating a dead instance with a new flag]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':action -- Action\: start, stop, extend, status:_default' \
+':challenge -- Challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(rank)
+_arguments "${_arguments_options[@]}" : \
+'--top=[Show top N teams]:N:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(triage)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::challenge -- Optional challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(search)
+_arguments "${_arguments_options[@]}" : \
+'--mode=[Search mode\: hybrid, meta, files, regex]:MODE:_default' \
+'--limit=[Maximum number of results]:LIMIT:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':query -- Search query or regex pattern:_default' \
+&& ret=0
+;;
+(storage)
+_arguments "${_arguments_options[@]}" : \
+'-o+[Output path for export/archive]:PATH:_files' \
+'--out=[Output path for export/archive]:PATH:_files' \
+'--redact=[Redaction policy\: smart, strict, none]:REDACT:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':action -- Action\: usage, export, archive, clean:_default' \
+'::target -- Optional target challenge or path:_default' \
+&& ret=0
+;;
+(git)
+_arguments "${_arguments_options[@]}" : \
+'--remote=[Remote repository URL or name]:REMOTE:_default' \
+'-m+[Commit message]:MESSAGE:_default' \
+'--message=[Commit message]:MESSAGE:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--force[Force operation when permitted]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':action -- Action\: init, status, checkpoint, sync, finish:_default' \
+&& ret=0
+;;
+(bot)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+":: :_ctf__subcmd__bot_commands" \
+"*::: :->bot" \
+&& ret=0
 
     case $state in
-        cmds)
-            local -a cmds=(
-                'pull:Download challenges, files & build workspace'
-                'status:Display challenge structure, points, and solve progress'
-                'solve:Chọn challenge và chạy BQA EATING song song'
-                'bqa:Alias của solve (BQA EATING)'
-                'eating:Alias của solve (BQA EATING)'
-                'note:Ghi/xoá note cho một challenge'
-                'tag:Thêm/xoá label cho một challenge'
-                'workspaces:Scan and list all local CTF workspaces'
-                'instance:Manage dynamic container instances from terminal'
-                'submit:Submit flag to CTF platform'
-                'hoard:Lưu flag vào kho local (không submit)'
-                'rank:Display live scoreboard standings'
-                'watch:Auto-sync trong event window của giải'
-                'register:Tự tạo tài khoản trên platform'
-                'doctor:Health-check platform trước giờ giải'
-                'menu:Launch full interactive CTF suite dashboard'
-                'storage:Kiểm soát dung lượng workspace + archive'
-                'git:Quản lý branch/push/merge lifecycle của workspace CTF'
-                'sync:Đồng bộ metadata workspace ↔ platform'
-                'history:Lịch sử submit flag của workspace'
-                'open:Mở thư mục challenge trong file manager/terminal'
-                'config:Xem/đặt cấu hình toàn cục (vd: ctf config auto-sync off)'
-                'auth:Manage & sync platform credentials (Burp Suite, cookie, token)'
-                'sniper:Nộp flag tự động đúng giờ G'
-                'serve:Dashboard web read-only cho workspace'
-                'bridge:Quản lý Browser Extension Bridge (vượt Cloudflare)'
-                'platform:Quản lý platform schemas và auto-recon'
-                'pack:Ultra-compress challenge files in workspace'
-                'unpack:Decompress packed challenge files in workspace'
-            )
-            # alias map về lệnh chuẩn
-            local -a aliases=(
-                'download:alias of pull' 'clone:alias of pull'
-                'credentials:alias of auth' 'login:alias of auth'
-                'tree:alias of status' 'ls:alias of status' 'dashboard:alias of status'
-                'solver:alias of solve'
-                'ghi-chu:alias of note' 'tags:alias of tag'
-                'scan:alias of workspaces'
-                'container:alias of instance' 'spawn:alias of instance'
-                'flag:alias of submit' 'flag-stash:alias of hoard'
-                'scoreboard:alias of rank' 'leaderboard:alias of rank'
-                'reg:alias of register' 'health:alias of doctor' 'checkup:alias of doctor'
-                'ui:alias of menu' 'console:alias of menu'
-                'du:alias of storage' 'archive:alias of storage'
-                'resync:alias of sync'
-                'log:alias of history'
-                'web:alias of serve'
-                'ext:alias of bridge'
-                'platforms:alias of platform'
-                'schema:alias of platform'
-                'compress:alias of pack'
-                'decompress:alias of unpack'
-            )
-            _describe -t commands 'command' cmds && return 0
-            _describe -t commands 'alias' aliases && return 0
-            ;;
-        args)
-            case $words[1] in
-                pull|download|clone)
-                    _arguments \
-                        '(-u --url)'{-u,--url}'[target CTF platform URL]:url' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path to cookie file]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token' \
-                        '(-o --output)'{-o,--output}'[output directory path]:dir:_directories' \
-                        '(-j --threads)'{-j,--threads}'[number of download threads]:threads:' \
-                        '(-C --category)'{-C,--category}'[only download specific categories]:category:' \
-                        '(-E --exclude)'{-E,--exclude}'[exclude specific categories]:category:' \
-                        '--no-third-party[disable downloading 3rd party links]' \
-                        '--no-template[disable generating solve.py templates]' \
-                        '(-f --force)'{-f,--force}'[force re-download existing files]' \
-                        '--verify-downloads[revalidate file đã có]:mode:(fast normal strict)' \
-                        '--allow-private-redirects[cho phép redirect public sang private/loopback]' \
-                        '--update[pull tăng dần: chỉ tải challenge mới + cập nhật metadata]' \
-                        '--refresh-meta[như --update nhưng tải lại attachment khi thiếu]' \
-                        '--timeout[request timeout in seconds]:seconds:' \
-                        '--no-git[tắt Git lifecycle cho lượt pull này]' \
-                        '--git-base[base branch nhận merge]:branch:' \
-                        '--git-remote[tên remote dùng push]:remote:' \
-                        '--no-git-push[tạo/commit branch nhưng không auto push]' \
-                        '(-k --insecure)'{-k,--insecure}'[bỏ qua xác minh SSL/TLS certificate]' \
-                        '--from-burp[auto-extract session cookie from Burp Suite MCP]' \
-                        '--save-cookie[persist extracted Burp cookie into auth config]' \
-                        '--burp-port[Burp Suite MCP port]:port:' \
-                        '--proxy[HTTP/HTTPS proxy for requests]:proxy:' \
-                        '(-i --interactive)'{-i,--interactive}'[launch interactive download wizard]'
-                    ;;
-                status|tree|ls|dashboard)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '(-u --unsolved)'{-u,--unsolved}'[show only unsolved challenges]' \
-                        '(-s --solved)'{-s,--solved}'[show only solved challenges]' \
-                        '(-C --category)'{-C,--category}'[filter specific categories]:category:' \
-                        '--container[filter only dynamic container challenges]' \
-                        '--label[chỉ hiện challenge mang label này]:label:' \
-                        '--search[tìm từ khoá trong tên + note]:keyword:' \
-                        '--solver[hiện tiến độ Agy worker của challenge]' \
-                        '--watch[tự refresh khi dùng --solver]' \
-                        '--set[đặt trạng thái solve cho challenge]:target:state:(solved working unsolved)'
-                    ;;
-                solve|solver|bqa|eating)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--ids[challenge display IDs, ví dụ 1,2,3]:ids:' \
-                        '--workers[số worker chạy song song]:workers:(1 2 3)' \
-                        '--timeout[hard timeout mỗi worker]:seconds:' \
-                        '--stale-timeout[timeout khi worker không có output/heartbeat]:seconds:' \
-                        '--detach[chạy daemon ngầm tách biệt session]' \
-                        '--bg[alias của --detach]' \
-                        '--foreground[chạy foreground có Live table]' \
-                        '--status[xem trạng thái daemon/worker]:target:' \
-                        '--active[liệt kê các bài đang chạy BQA worker]' \
-                        '--stop[dừng worker/daemon]:target:' \
-                        '--cancel[alias của --stop]:target:' \
-                        '--logs[xem tail log của worker]:target:' \
-                        '--attach[kết nối Live table theo dõi daemon]' \
-                        '--watch[tự refresh khi xem status]' \
-                        '--new-session[bắt đầu session mới, không tái sử dụng session của category]' \
-                        '--reset-sessions[xóa lịch sử session các category đã lưu]' \
-                        '--distill[tổng hợp quy trình làm bài vào Playbook category]:category:' \
-                        '--engine[AI solver engine]:engine:(agy gpt codex claude generic)'
-                    ;;
-                note|ghi-chu)
-                    _arguments \
-                        ':target:(challenge id/name)' \
-                        '*:content:' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--remove[xoá note của challenge]'
-                    ;;
-                tag|tags)
-                    _arguments \
-                        ':target:(challenge id/name)' \
-                        '*:tag:' \
-                        '(-r --remove)'{-r,--remove}'[xoá các tag khỏi challenge]' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories'
-                    ;;
-                workspaces|scan)
-                    _arguments \
-                        '(-d --dir)'{-d,--dir}'[base CTF directory to scan]:dir:_directories'
-                    ;;
-                instance|container|spawn)
-                    _arguments \
-                        ':action:(start stop extend status list)' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token' \
-                        '--id[target challenge ID]:id:' \
-                        '(-n --name)'{-n,--name}'[target challenge name]:name:' \
-                        '(-l --list)'{-l,--list}'[list all container challenges]' \
-                        '(-i --interactive)'{-i,--interactive}'[interactive container wizard]' \
-                        '--auto-extend[giữ sống container được chọn]' \
-                        '--auto-extend-all[giữ sống mọi container running]' \
-                        '(-y --yes)'{-y,--yes}'[xác nhận tự động]'
-                    ;;
-                submit|flag)
-                    _arguments \
-                        ':target:(challenge id/name)' \
-                        ':flag_val:' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '(-u --url)'{-u,--url}'[platform URL]:url' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token' \
-                        '--id[target challenge ID]:id:' \
-                        '(-n --name)'{-n,--name}'[target challenge name]:name:' \
-                        '(-f --flag)'{-f,--flag}'[flag string to submit]:flag:' \
-                        '--auto[auto-scan workspace for filled flags]' \
-                        '--flag-format[regex định dạng flag]:regex:' \
-                        '--force[vượt blacklist flag sai]' \
-                        '(-i --interactive)'{-i,--interactive}'[interactive submission wizard]'
-                    ;;
-                hoard|flag-stash)
-                    _arguments \
-                        ':target:(challenge id/name)' \
-                        ':flag_val:' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--id[target challenge ID]:id:' \
-                        '(-n --name)'{-n,--name}'[target challenge name]:name:' \
-                        '(-f --flag)'{-f,--flag}'[flag string to hoard]:flag:' \
-                        '--list[bảng mọi flag đang giữ chờ submit]' \
-                        '--all[với --list: hiện flag đầy đủ]' \
-                        '--remove[gỡ flag khỏi kho cho challenge chỉ định]'
-                    ;;
-                rank|scoreboard|leaderboard)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '(-u --url)'{-u,--url}'[platform base URL]:url' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token' \
-                        '(-n --top)'{-n,--top}'[number of top teams to display]:top:' \
-                        '--no-docs[không ghi RANKING.md / SUMMARY.md]'
-                    ;;
-                watch)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--once[chạy đúng 1 vòng rồi exit]' \
-                        '--no-scoreboard[tắt tick scoreboard]' \
-                        '--start[bắt đầu giải (ISO-8601 hoặc epoch)]:time:' \
-                        '--end[kết thúc giải (ISO-8601 hoặc epoch)]:time:' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token'
-                    ;;
-                register|reg)
-                    _arguments \
-                        '(-u --url)'{-u,--url}'[URL platform]:url' \
-                        '--email[email dùng để đăng ký]:email:' \
-                        '--tempmail[dùng mailbox tạm mail.tm]' \
-                        '--username[prefix username]:prefix:' \
-                        '--password[mật khẩu muốn đặt]:password:' \
-                        '--cf-clearance[cookie cf_clearance từ browser khi Cloudflare chặn]:cookie:' \
-                        '(-w --workspace)'{-w,--workspace}'[workspace gắn credentials]:dir:_directories'
-                    ;;
-                doctor|health|checkup)
-                    _arguments \
-                        '(-u --url)'{-u,--url}'[platform URL]:url' \
-                        '(-w --workspace)'{-w,--workspace}'[workspace lấy auth từ auth map]:dir:_directories' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token' \
-                        '--runtime[chỉ kiểm local runtime/dependency/tool; không cần URL]' \
-                        '(-k --insecure)'{-k,--insecure}'[bỏ qua xác minh SSL/TLS certificate]'
-                    ;;
-                menu|ui|console)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token'
-                    ;;
-                storage|du)
-                    if (( $words[(I)archive] )); then
-                        _arguments \
-                            ':workspace_name:' \
-                            '--git-remote[git remote URL để commit + push]:remote:' \
-                            '--out[thư mục lưu archive]:dir:_directories' \
-                            '(-y --yes)'{-y,--yes}'[bỏ qua confirm archive]'
-                    else
-                        _arguments \
-                            '(-d --base-dir)'{-d,--base-dir}'[thư mục gốc chứa workspace]:dir:_directories' \
-                            '--threshold-mb[ngưỡng cảnh báo dung lượng MiB]:mb:' \
-                            '1:subcmd:(archive)'
-                    fi
-                    ;;
-                sync|resync)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--verify[chạy thêm verify drift solved server/local]' \
-                        '(-a --apply --pull-status)'{-a,--apply,--pull-status}'[tự động áp dụng trạng thái solved từ server vào local]' \
-                        '--pull[tải thêm các challenge mới trên server về workspace]' \
-                        '(-k --insecure)'{-k,--insecure}'[bỏ qua xác minh SSL/TLS certificate]'
-                    ;;
-                history|log)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--all[hiện flag đầy đủ (kèm in toàn bộ history)]' \
-                        '(--tail --limit)'--tail'[N entry mới nhất (0 = tất cả)]:N:' \
-                        '(--tail --limit)'--limit'[như --tail: N entry mới nhất]:N:' \
-                        '(--clear)--prune[xoá entry khớp chính xác challenge ID, tên hoặc flag]:target:' \
-                        '(--prune)--clear[xoá toàn bộ lịch sử submit]'
-                    ;;
-                sniper)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--start-at[thời điểm mở giải ISO-8601/epoch]:time:' \
-                        '--retry-wrong[cho phép thử lại target sai]' \
-                        '--poll[chu kỳ poll khi chờ giờ G (giây)]:seconds:'
-                    ;;
-                open)
-                    _arguments \
-                        ':target:(challenge id/name)' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories'
-                    ;;
-                git)
-                    _arguments \
-                        '1:git action:(init status push finish end merge pack unpack)' \
-                        '(-d --dir)'{-d,--dir}'[shared CTF git repo directory]:dir:_directories' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--remote-url[remote URL for init]:url:' \
-                        '--remote[remote name]:remote:' \
-                        '--base[base branch]:branch:' \
-                        '--no-push[do not push remote]' \
-                        '--no-pack[skip challenge packing before commit/push]' \
-                        '--threshold[size threshold in MB for pack guard]:threshold:' \
-                        '--keep-original[keep uncompressed file after packing]' \
-                        '--keep-xz[keep xz archive after unpacking]' \
-                        '--import-existing[import current directory contents into main baseline]' \
-                        '--keep-remote[keep remote event branch after merge]' \
-                        '(-m --message)'{-m,--message}'[checkpoint commit message]:message:'
-                    ;;
-                pack)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--threshold[size threshold in MB]:threshold:' \
-                        '--replace[replace original file with compressed archive]' \
-                        '--keep-original[keep uncompressed file after packing]'
-                    ;;
-                unpack)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--keep-xz[keep xz archive after unpacking]'
-                    ;;
-                config)
-                    _arguments \
-                        ':key:(auto-sync workspace-root theme)' \
-                        ':value:'
-                    ;;
-                auth|credentials|login)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[workspace path]:dir:_directories' \
-                        '(-u --url)'{-u,--url}'[target platform URL]:url' \
-                        '(-c --cookie)'{-c,--cookie}'[cookie string or path to cookie file]:cookie:_files' \
-                        '(-t --token)'{-t,--token}'[API token or Bearer token]:token' \
-                        '--from-burp[auto-extract session cookie from Burp Suite MCP]' \
-                        '--burp-port[Burp Suite MCP port]:port:' \
-                        '--show[display saved credentials]' \
-                        '--clear[clear saved credentials]'
-                    ;;
-                serve|web)
-                    _arguments \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories' \
-                        '--port[port HTTP]:port:'
-                    ;;
-                bridge|ext)
-                    _arguments \
-                        '1:action:(status start stop token)'
-                    ;;
-                platform)
-                    _arguments \
-                        '1:action:(list show probe add remove)' \
-                        '2:target: ' \
-                        '--url[Target CTF platform URL to probe]:url: ' \
-                        '--save[Persist deduced candidate schema]' \
-                        '--scope[Storage scope: global or workspace]:scope:(global workspace)' \
-                        '--key[Override candidate platform identifier key]:key: ' \
-                        '--label[Override human-readable display label]:label: ' \
-                        '(-w --workspace)'{-w,--workspace}'[CTF workspace directory]:dir:_directories'
-                    ;;
-                *)
-                    _arguments $global_opts
-                    ;;
-            esac
-            ;;
-    esac
+    (bot)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:ctf-bot-command-$line[1]:"
+        case $line[1] in
+            (models)
+_arguments "${_arguments_options[@]}" : \
+'--family=[Filter by model family (gemini, claude)]:FAMILY:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(plan)
+_arguments "${_arguments_options[@]}" : \
+'-c+[Filter by canonical or raw category]:CAT:_default' \
+'--category=[Filter by canonical or raw category]:CAT:_default' \
+'--model=[Override default solver model slug or alias]:MODEL:_default' \
+'--scout-model=[Override default scout model slug or alias]:MODEL:_default' \
+'--solvers=[Override parallel solver slots (1-4)]:N:_default' \
+'--scouts=[Override scout count (0-4)]:M:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--ai-planner[Enable structured AI planner mode]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::challenge -- Optional challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(run)
+_arguments "${_arguments_options[@]}" : \
+'-c+[Filter by canonical or raw category]:CAT:_default' \
+'--category=[Filter by canonical or raw category]:CAT:_default' \
+'--model=[Override default solver model slug or alias]:MODEL:_default' \
+'--scout-model=[Override default scout model slug or alias]:MODEL:_default' \
+'--solvers=[Override parallel solver slots (1-4)]:N:_default' \
+'--scouts=[Override scout count (0-4)]:M:_default' \
+'--max-concurrent=[Maximum concurrent challenges]:N:_default' \
+'--timeout=[Per-challenge wall-clock cap in seconds]:SECS:_default' \
+'--max-attempts=[Maximum solver attempts per challenge]:N:_default' \
+'--flag-format=[Explicit flag format regex override]:REGEX:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--ai-planner[Enable structured AI planner mode]' \
+'--auto-submit[Automatically submit verified flags to the remote platform]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::challenge -- Optional challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+'--interval=[Refresh interval in seconds when --watch is set]:SECS:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--watch[Continuously refresh bot status]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::challenge -- Optional challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(bus)
+_arguments "${_arguments_options[@]}" : \
+'--since-seq=[Show messages strictly after sequence number]:N:_default' \
+'--slot=[Filter bus events by slot index]:K:_default' \
+'--kind=[Filter bus events by message kind]:KIND:_default' \
+'--lines=[Show at most N trailing matching events]:N:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--follow[Follow bus events in real time]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':challenge -- Challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(logs)
+_arguments "${_arguments_options[@]}" : \
+'--role=[Filter role (solver, scout, orchestrator)]:ROLE:_default' \
+'--slot=[Filter slot or paired scout index]:K:_default' \
+'--lines=[Number of trailing log lines to show]:N:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--raw[Emit raw scrubbed log lines in human output]' \
+'--follow[Follow log output in real time]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':challenge -- Challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(stop)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'--all[Stop orchestrator and all active bot workers]' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'::challenge -- Optional challenge ID, slug, or name:_default' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_ctf__subcmd__bot__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:ctf-bot-help-command-$line[1]:"
+        case $line[1] in
+            (models)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(plan)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(run)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(bus)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(logs)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(stop)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
+(mcp)
+_arguments "${_arguments_options[@]}" : \
+'--token=[HMAC-scoped MCP session token]:TOKEN:_default' \
+'--challenge=[Restrict MCP scope to a single challenge]:CHALLENGE:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(bridge)
+_arguments "${_arguments_options[@]}" : \
+'--port=[Loopback WebSocket port override]:PORT:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':action -- Action\: start, status, stop:_default' \
+&& ret=0
+;;
+(tui)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(config)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':action -- Action\: show, get, set, path:_default' \
+'::key -- Configuration key (domain.field):_default' \
+'::value -- Configuration value:_default' \
+&& ret=0
+;;
+(completions)
+_arguments "${_arguments_options[@]}" : \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+':shell -- Target shell:(bash elvish fish powershell zsh)' \
+&& ret=0
+;;
+(themes)
+_arguments "${_arguments_options[@]}" : \
+'--set=[Set default theme palette in global config]:NAME:_default' \
+'-w+[Path to CTF workspace directory]:PATH:_files' \
+'--workspace=[Path to CTF workspace directory]:PATH:_files' \
+'--output=[Output format (human, json, ndjson, plain)]:output_format:(human json ndjson plain)' \
+'--color=[Color output policy (auto, always, never)]:COLOR:(auto always never)' \
+'--lang=[Display language (en, vi)]:LANG:(en vi)' \
+'--proxy=[Proxy URL for outbound HTTP requests]:URL:_default' \
+'--theme=[Override active UCS_ExOdia theme palette]:NAME:_default' \
+'(--output --ndjson --plain)--json[Emit structured JSON envelope to stdout]' \
+'(--output --json --plain)--ndjson[Emit newline-delimited JSON to stdout]' \
+'(--output --json --ndjson)--plain[Emit ANSI-free TSV to stdout]' \
+'(-v --verbose)-q[Suppress non-essential diagnostics]' \
+'(-v --verbose)--quiet[Suppress non-essential diagnostics]' \
+'*-v[Increase diagnostic verbosity (-v, -vv)]' \
+'*--verbose[Increase diagnostic verbosity (-v, -vv)]' \
+'-k[Disable TLS certificate verification for self-signed CTF targets]' \
+'--insecure[Disable TLS certificate verification for self-signed CTF targets]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_ctf__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:ctf-help-command-$line[1]:"
+        case $line[1] in
+            (doctor)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(pull)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(submit)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(hoard)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(instance)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(rank)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(triage)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(search)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(storage)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(git)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(bot)
+_arguments "${_arguments_options[@]}" : \
+":: :_ctf__subcmd__help__subcmd__bot_commands" \
+"*::: :->bot" \
+&& ret=0
+
+    case $state in
+    (bot)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:ctf-help-bot-command-$line[1]:"
+        case $line[1] in
+            (models)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(plan)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(run)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(bus)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(logs)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(stop)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+(mcp)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(bridge)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(tui)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(config)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(completions)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(themes)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
 }
 
-_ctf "$@"
+(( $+functions[_ctf_commands] )) ||
+_ctf_commands() {
+    local commands; commands=(
+'doctor:Run runtime environment or live platform health diagnostics' \
+'pull:Detect platform, pull challenges, download attachments, and build workspace' \
+'status:Show workspace challenge status and solve progress' \
+'submit:Submit a flag to the remote CTF platform' \
+'hoard:Manage locally hoarded flags in workspace vault' \
+'watch:Monitor live contest notices, solves, and container keepalive' \
+'instance:Control dynamic challenge instances (start, stop, extend, status)' \
+'rank:Fetch and display live contest scoreboard' \
+'triage:Inspect or rerun automated challenge triage reports' \
+'search:Search workspace metadata and files' \
+'storage:Audit disk usage, archive, export, or clean workspace storage' \
+'git:Manage workspace Git repository (init, status, checkpoint, sync, finish)' \
+'bot:Control autonomous agy bot orchestration, planning, status, bus, and logs' \
+'mcp:Start the native stdio JSON-RPC 2.0 MCP server' \
+'bridge:Control the Split-Plane browser bridge daemon' \
+'tui:Launch the interactive 6-tab UCS_ExOdia terminal cockpit' \
+'config:Inspect or update layered TOML configuration' \
+'completions:Generate shell completion script' \
+'themes:List or switch between the 10 UCS_ExOdia theme palettes' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'ctf commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot_commands] )) ||
+_ctf__subcmd__bot_commands() {
+    local commands; commands=(
+'models:List supported agy bot models, aliases, and escalation ladder' \
+'plan:Render and write worker task.md and scout_task.md plans' \
+'run:Run autonomous agy multi-slot solver/scout bot orchestrator' \
+'status:Inspect bot orchestrator state, paired workers, and category telemetry' \
+'bus:Inspect or tail worker-scout coordination bus events' \
+'logs:Inspect or tail scrubbed worker solver/scout/orchestrator logs' \
+'stop:Gracefully stop active bot orchestrator or worker processes' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'ctf bot commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__bus_commands] )) ||
+_ctf__subcmd__bot__subcmd__bus_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot bus commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help_commands] )) ||
+_ctf__subcmd__bot__subcmd__help_commands() {
+    local commands; commands=(
+'models:List supported agy bot models, aliases, and escalation ladder' \
+'plan:Render and write worker task.md and scout_task.md plans' \
+'run:Run autonomous agy multi-slot solver/scout bot orchestrator' \
+'status:Inspect bot orchestrator state, paired workers, and category telemetry' \
+'bus:Inspect or tail worker-scout coordination bus events' \
+'logs:Inspect or tail scrubbed worker solver/scout/orchestrator logs' \
+'stop:Gracefully stop active bot orchestrator or worker processes' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'ctf bot help commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__bus_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__bus_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help bus commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__help_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help help commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__logs_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__logs_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help logs commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__models_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__models_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help models commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__plan_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__plan_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help plan commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__run_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__run_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help run commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__status_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help status commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__help__subcmd__stop_commands] )) ||
+_ctf__subcmd__bot__subcmd__help__subcmd__stop_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot help stop commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__logs_commands] )) ||
+_ctf__subcmd__bot__subcmd__logs_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot logs commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__models_commands] )) ||
+_ctf__subcmd__bot__subcmd__models_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot models commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__plan_commands] )) ||
+_ctf__subcmd__bot__subcmd__plan_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot plan commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__run_commands] )) ||
+_ctf__subcmd__bot__subcmd__run_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot run commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__status_commands] )) ||
+_ctf__subcmd__bot__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot status commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bot__subcmd__stop_commands] )) ||
+_ctf__subcmd__bot__subcmd__stop_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bot stop commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__bridge_commands] )) ||
+_ctf__subcmd__bridge_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf bridge commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__completions_commands] )) ||
+_ctf__subcmd__completions_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf completions commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__config_commands] )) ||
+_ctf__subcmd__config_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf config commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__doctor_commands] )) ||
+_ctf__subcmd__doctor_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf doctor commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__git_commands] )) ||
+_ctf__subcmd__git_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf git commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help_commands] )) ||
+_ctf__subcmd__help_commands() {
+    local commands; commands=(
+'doctor:Run runtime environment or live platform health diagnostics' \
+'pull:Detect platform, pull challenges, download attachments, and build workspace' \
+'status:Show workspace challenge status and solve progress' \
+'submit:Submit a flag to the remote CTF platform' \
+'hoard:Manage locally hoarded flags in workspace vault' \
+'watch:Monitor live contest notices, solves, and container keepalive' \
+'instance:Control dynamic challenge instances (start, stop, extend, status)' \
+'rank:Fetch and display live contest scoreboard' \
+'triage:Inspect or rerun automated challenge triage reports' \
+'search:Search workspace metadata and files' \
+'storage:Audit disk usage, archive, export, or clean workspace storage' \
+'git:Manage workspace Git repository (init, status, checkpoint, sync, finish)' \
+'bot:Control autonomous agy bot orchestration, planning, status, bus, and logs' \
+'mcp:Start the native stdio JSON-RPC 2.0 MCP server' \
+'bridge:Control the Split-Plane browser bridge daemon' \
+'tui:Launch the interactive 6-tab UCS_ExOdia terminal cockpit' \
+'config:Inspect or update layered TOML configuration' \
+'completions:Generate shell completion script' \
+'themes:List or switch between the 10 UCS_ExOdia theme palettes' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'ctf help commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot_commands] )) ||
+_ctf__subcmd__help__subcmd__bot_commands() {
+    local commands; commands=(
+'models:List supported agy bot models, aliases, and escalation ladder' \
+'plan:Render and write worker task.md and scout_task.md plans' \
+'run:Run autonomous agy multi-slot solver/scout bot orchestrator' \
+'status:Inspect bot orchestrator state, paired workers, and category telemetry' \
+'bus:Inspect or tail worker-scout coordination bus events' \
+'logs:Inspect or tail scrubbed worker solver/scout/orchestrator logs' \
+'stop:Gracefully stop active bot orchestrator or worker processes' \
+    )
+    _describe -t commands 'ctf help bot commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__bus_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__bus_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot bus commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__logs_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__logs_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot logs commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__models_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__models_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot models commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__plan_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__plan_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot plan commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__run_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__run_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot run commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__status_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot status commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bot__subcmd__stop_commands] )) ||
+_ctf__subcmd__help__subcmd__bot__subcmd__stop_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bot stop commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__bridge_commands] )) ||
+_ctf__subcmd__help__subcmd__bridge_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help bridge commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__completions_commands] )) ||
+_ctf__subcmd__help__subcmd__completions_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help completions commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__config_commands] )) ||
+_ctf__subcmd__help__subcmd__config_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help config commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__doctor_commands] )) ||
+_ctf__subcmd__help__subcmd__doctor_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help doctor commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__git_commands] )) ||
+_ctf__subcmd__help__subcmd__git_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help git commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__help_commands] )) ||
+_ctf__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help help commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__hoard_commands] )) ||
+_ctf__subcmd__help__subcmd__hoard_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help hoard commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__instance_commands] )) ||
+_ctf__subcmd__help__subcmd__instance_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help instance commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__mcp_commands] )) ||
+_ctf__subcmd__help__subcmd__mcp_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help mcp commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__pull_commands] )) ||
+_ctf__subcmd__help__subcmd__pull_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help pull commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__rank_commands] )) ||
+_ctf__subcmd__help__subcmd__rank_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help rank commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__search_commands] )) ||
+_ctf__subcmd__help__subcmd__search_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help search commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__status_commands] )) ||
+_ctf__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help status commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__storage_commands] )) ||
+_ctf__subcmd__help__subcmd__storage_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help storage commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__submit_commands] )) ||
+_ctf__subcmd__help__subcmd__submit_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help submit commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__themes_commands] )) ||
+_ctf__subcmd__help__subcmd__themes_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help themes commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__triage_commands] )) ||
+_ctf__subcmd__help__subcmd__triage_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help triage commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__tui_commands] )) ||
+_ctf__subcmd__help__subcmd__tui_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help tui commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__help__subcmd__watch_commands] )) ||
+_ctf__subcmd__help__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf help watch commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__hoard_commands] )) ||
+_ctf__subcmd__hoard_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf hoard commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__instance_commands] )) ||
+_ctf__subcmd__instance_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf instance commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__mcp_commands] )) ||
+_ctf__subcmd__mcp_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf mcp commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__pull_commands] )) ||
+_ctf__subcmd__pull_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf pull commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__rank_commands] )) ||
+_ctf__subcmd__rank_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf rank commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__search_commands] )) ||
+_ctf__subcmd__search_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf search commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__status_commands] )) ||
+_ctf__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf status commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__storage_commands] )) ||
+_ctf__subcmd__storage_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf storage commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__submit_commands] )) ||
+_ctf__subcmd__submit_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf submit commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__themes_commands] )) ||
+_ctf__subcmd__themes_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf themes commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__triage_commands] )) ||
+_ctf__subcmd__triage_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf triage commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__tui_commands] )) ||
+_ctf__subcmd__tui_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf tui commands' commands "$@"
+}
+(( $+functions[_ctf__subcmd__watch_commands] )) ||
+_ctf__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'ctf watch commands' commands "$@"
+}
+
+if [ "$funcstack[1]" = "_ctf" ]; then
+    _ctf "$@"
+else
+    compdef _ctf ctf
+fi

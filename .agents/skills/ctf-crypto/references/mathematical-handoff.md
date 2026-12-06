@@ -1,92 +1,102 @@
-# Mathematics-Only Handoff
+# Mathematics-Only Handoff (`ctf-ask` Canonical Contract)
 
-The handoff is a boundary between the local CTF workflow and an expert numerical-algebra workflow. Build it only after the local solver has identified the primitive, derived the equations, and proved that the supplied artifacts are sufficient for the mathematical task.
+Cryptography escalations use the single canonical `schema_version: 2` flat `TaskManifest` contract defined in [handoff-schema.md](../../ctf-ask/references/handoff-schema.md) and verified natively by `crates/ctf-solver/src/escalate/mod.rs`. Do not wrap `TaskManifest` inside a nested `"task"` object or call legacy Python validators.
 
-## Required workspace
+Build a math workspace only after local analysis has classified the primitive, derived exact equations from `challenge/`, and confirmed that the exported data determines the solution set.
+
+## Quarantined Workspace Layout
 
 ```text
 math_workspace/
-├── handoff.json
-├── TASK.md
-├── matrix_A.json          # Example numerical artifact
-├── vector_b.json          # Example numerical artifact
-└── .ctf-crypto-codex-astra-session.json  # Created by the runner
+├── TASK.md               # Problem statement, domains, bounds, conventions
+├── task.json             # Flat TaskManifest (schema_version: 2; id/kind/spec at top level)
+├── stages.json           # Optional multi-stage StagePlan DAG
+└── data/                 # Optional UTF-8 numeric matrices, polynomials, or traces
 ```
 
-Only place derived arrays, matrices, polynomials, integer bounds, and verification data in this directory. Do not copy source code, binaries, packet captures, raw service responses, web addresses, credentials, flags, or writeups.
+Place only derived matrices, polynomials, moduli, bounds, and verification specs in `<MATH_WORKSPACE>`. Keep credentials, URLs, raw IPs, cookies, JWTs, flags, raw binaries, packet captures, and challenge source trees out of `<MATH_WORKSPACE>`. Write verified outputs (`VerifiedHandoff`, `stage_ledger.json`) **outside** `<MATH_WORKSPACE>`.
 
-## Required `handoff.json` schema
+## Policy Modes (`PolicyMode`)
+
+- **`truthful_quarantine` (default):** States authorized CTF scope truthfully while stripping operational clutter; permits AST-audited `python_recipe`, `local_command_witness`, and stage `exec_witness`.
+- **`strict_math_only` (opt-in):** Enforces pure-math quarantine and rejects `python_recipe`, `local_command_witness`, `exec_witness`, `.py` files, and exploit prose.
+
+Abstraction exists strictly for better mathematical reasoning and deterministic verification—never to conceal scope from safety checks.
+
+## Canonical Flat `TaskManifest` Examples (`schema_version: 2`)
+
+### Partial-Signature Leakage (HNP) -> `modular_linear`
+
+Local analysis derives `r_i*d - s_i*delta_i == t_i (mod q)` with `|delta_i| < 2^k`. Encode as a flat `TaskManifest` with `kind: "modular_linear"`:
 
 ```json
 {
-  "schema_version": 1,
-  "objective": "Find an integer vector x satisfying A*x = b modulo q.",
-  "domain": "integer linear algebra",
-  "variables": [
-    {"name": "x", "domain": "Z^n", "bounds": "|x_i| <= 2"}
-  ],
-  "constraints": [
-    "A*x = b (mod q)",
-    "||x||_2^2 = 64"
-  ],
-  "artifacts": ["matrix_A.json", "vector_b.json"],
-  "verification": ["Substitute x into A*x = b (mod q)."],
-  "requested_output": ["solution.json", "reproduce.sage"]
+  "schema_version": 2,
+  "id": "hnp-nonce-recovery",
+  "domain": "modular_linear",
+  "mode": "candidate",
+  "policy": "truthful_quarantine",
+  "kind": "modular_linear",
+  "description": "Recover scalar d and bounded nonce corrections delta_i satisfying A*x == b (mod q).",
+  "spec": {
+    "modulus": "115792089237316195423570985008687907852837564279074904382605163141518161494337",
+    "matrix": [["r0", "-s0", "0"], ["r1", "0", "-s1"]],
+    "rhs": ["t0", "t1"],
+    "bounds": [
+      {"min": "1", "max": "115792089237316195423570985008687907852837564279074904382605163141518161494336"},
+      {"min": "-65535", "max": "65535"},
+      {"min": "-65535", "max": "65535"}
+    ]
+  },
+  "artifacts": ["TASK.md", "task.json"]
 }
 ```
 
-Every field is mandatory. State dimensions, modulus, coefficient ordering, ring relation, bounds, and any normalization in the objective or constraints. An expert must be able to solve and verify the system without asking what challenge produced it.
+### Flattened Ring / Kernel Relation -> `lattice_cvp_svp` or `negacyclic_product`
 
-## Conversion examples
-
-### Partial-signature leakage to HNP
-
-Local analysis proves equations of the form `r_i*d - s_i*delta_i = t_i (mod q)` with `|delta_i| < 2^k`. The handoff becomes:
+For a lattice basis `B` with short vector bound `||v||_2^2 <= max_l2_sq`, encode a flat `TaskManifest` with `kind: "lattice_cvp_svp"`:
 
 ```json
 {
-  "schema_version": 1,
-  "objective": "Recover d and bounded corrections delta_i from modular linear equations.",
-  "domain": "integer lattice reduction",
-  "variables": [
-    {"name": "d", "domain": "Z/qZ", "bounds": "0 <= d < q"},
-    {"name": "delta", "domain": "Z^m", "bounds": "|delta_i| < 2^k"}
-  ],
-  "constraints": ["r_i*d - s_i*delta_i = t_i (mod q) for i=0..m-1"],
-  "artifacts": ["coefficients.json"],
-  "verification": ["Check every congruence and each correction bound."],
-  "requested_output": ["solution.json", "reproduce.sage"]
+  "schema_version": 2,
+  "id": "ring-kernel-svp",
+  "domain": "lattice_cvp_svp",
+  "mode": "candidate",
+  "policy": "truthful_quarantine",
+  "kind": "lattice_cvp_svp",
+  "description": "Find nonzero integer coefficients z such that v = z * B satisfies l2_sq <= 64.",
+  "spec": {
+    "basis": [[1, 0, 17], [0, 1, 23], [0, 0, 97]],
+    "require_nonzero": true,
+    "max_l2_sq": "64"
+  },
+  "artifacts": ["TASK.md", "task.json"]
 }
 ```
 
-### Ring equation to a kernel and CVP task
+For quotient-ring checks (`Z_q[x]/(x^n + 1)` or custom `quotient_poly`), use `negacyclic_product`. For discrete logs or RSA roots, use `modular_power_dlog` or `ecc_dlog`; for sparse polynomial systems, use `multivariate_modular_poly`; for CRC32/HMAC/SHA-256/BLAKE3 preimages or forward-model parity checks, use `checksum_preimage` or `forward_parity`. See all **21 `VerifierKind` schemas** in [handoff-schema.md](../../ctf-ask/references/handoff-schema.md).
 
-After local derivation, a polynomial relation has been flattened into an integer kernel `K` and a weighted metric `G`. The handoff states the ring and ordering explicitly:
-
-```json
-{
-  "schema_version": 1,
-  "objective": "Find a bounded integer vector z in the row lattice of K minimizing z*G*z^T.",
-  "domain": "lattice reduction over integers",
-  "variables": [{"name": "z", "domain": "Z^d", "bounds": "z has the stated coefficient bounds"}],
-  "constraints": ["z is in row_lattice(K)", "z*G*z^T <= 2", "coefficient ordering is ascending degree"],
-  "artifacts": ["kernel_K.json", "metric_G.json"],
-  "verification": ["Check lattice membership, metric norm, and all coefficient bounds."],
-  "requested_output": ["solution.json", "reproduce.sage"]
-}
-```
-
-## Validation and launch
-
-From the skill directory:
+## Native Rust Preflight, Planning & Verification
 
 ```bash
-python scripts/validate_handoff.py /absolute/path/to/math_workspace/handoff.json
-python scripts/run_astra_expert.py /absolute/path/to/math_workspace
+ctf escalate kinds
+ctf escalate preflight /abs/path/to/math_workspace [--policy truthful_quarantine|strict_math_only]
+ctf escalate plan /abs/path/to/stages.json [--out /abs/path/to/stage_plan.json]
+ctf escalate verify /abs/path/to/task.json /abs/path/to/candidate.json \
+  [--policy truthful_quarantine|strict_math_only] \
+  [--handoff-out /abs/path/to/handoff.json] [--formal-workspace /abs/path/to/math_workspace] \
+  [--workspace /abs/path/to/worker_dir] [--challenge-dir /abs/path/to/challenge]
 ```
 
-The validator rejects absent fields, unsafe artifact paths/extensions, and CTF/security/secret vocabulary. This is an intentional gate: revise the mathematical model instead of weakening it.
+Inside MCP-connected solver/bot sessions, call:
+- `ctf_escalate_preflight` — policy and hygiene preflight before escalation.
+- `ctf_stage_plan` — validate multi-stage `StagePlan` DAGs (`stages.json`).
+- `ctf_stage_verify` — verify one stage witness (supports 1-call inline `task` upsert) and persist its `StageWitnessRecord` in `stage_ledger.json` and `ContextCheckpoint`.
+- `ctf_escalate_verify` — verify any standalone `EscalateTask` candidate across all 21 `VerifierKind` variants.
 
-## Before and after the expert
+## Before and After Escalation
 
-Before the call, make a local verification script capable of consuming `solution.json`. After the call, run that script against the original challenge data. If it fails, turn the residual into a new mathematical constraint. Do not copy the original challenge material into the existing workspace to “help” the expert.
+1. Prepare flat `task.json` (and `stages.json` for multi-stage chains) before escalating, then run `ctf escalate preflight` / `ctf_escalate_preflight`.
+2. Treat every returned answer as an unverified candidate until `ctf escalate verify` / `ctf_stage_verify` / `ctf_escalate_verify` returns `verified: true` AND the mapped values reproduce every original observation in `challenge/`.
+3. Treat `stages/*/witness.json` as cross-turn handoff state only: inline verified derived constants or recompute dynamically in standalone `solve.py`—never read `stages/` or `scratch/` at runtime because `VerifierGate` executes in an isolated copy of `challenge_dir`.
+4. If verification fails, use the structured `TelemetryFeedback` (`turn`, `stage_id`, `failure_class`, `broken_invariant`, `observed_delta`, `suggested_adjustment`) to repair the model and start a fresh verified session rather than resuming a stalled or refused thread.

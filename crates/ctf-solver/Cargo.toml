@@ -1,0 +1,36 @@
+[package]
+name = "ctf-solver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ctf-core.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+blake3.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hex.workspace = true
+flate2.workspace = true
+subtle.workspace = true
+rand.workspace = true
+regex.workspace = true
+dashmap.workspace = true
+tempfile.workspace = true
+schemars.workspace = true
+dashu-int.workspace = true
+rustpython-ruff_python_parser.workspace = true
+rustpython-ruff_python_ast.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true

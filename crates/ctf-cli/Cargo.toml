@@ -1,0 +1,50 @@
+[package]
+name = "ctf-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ctf"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ctf-core.workspace = true
+ctf-storage.workspace = true
+ctf-net.workspace = true
+ctf-platform.workspace = true
+ctf-download.workspace = true
+ctf-ops.workspace = true
+ctf-solver.workspace = true
+ctf-bot.workspace = true
+ctf-tui.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+anstream.workspace = true
+owo-colors.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true
+url.workspace = true
+regex.workspace = true
+unicode-width.workspace = true
+shlex.workspace = true
+crossterm.workspace = true
+blake3.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+zip.workspace = true

@@ -16,7 +16,7 @@ document.addEventListener('DOMContentLoaded', () => {
         statusEl.textContent = 'DISCONNECTED';
         statusEl.className = 'status disconnected';
       }
-      portEl.textContent = response.port || '18888';
+      portEl.textContent = response.port || '18765';
       countEl.textContent = response.requestCount || '0';
       if (response.token && !tokenInput.value) {
         tokenInput.value = response.token;
