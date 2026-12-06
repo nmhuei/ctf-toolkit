@@ -3432,16 +3432,33 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                         ));
                     }
                 }
-                let veto_ladder: &[String] = if using_opencode {
-                    &[]
+                let now_veto = Utc::now().timestamp();
+                let healthy_veto_ladder: Vec<String> = if using_opencode {
+                    Vec::new()
                 } else {
-                    &ctx.effective_ladder
+                    let filtered: Vec<String> = ctx
+                        .effective_ladder
+                        .iter()
+                        .filter(|m| {
+                            let r = resolve_model_alias(m);
+                            !self
+                                .quota_monitor
+                                .is_pool_low(quota_pool_for_model(&r), now_veto)
+                                && !self.is_model_pool_protected_for_fallback(&r)
+                        })
+                        .cloned()
+                        .collect();
+                    if filtered.is_empty() {
+                        ctx.effective_ladder.clone()
+                    } else {
+                        filtered
+                    }
                 };
                 advance_after_veto_with_pivot(
                     &mut state,
                     &ctx.profile.category,
                     &ctx.category_pre_analysis.recommended_tracks,
-                    veto_ladder,
+                    &healthy_veto_ladder,
                     self.config.budgets.until_solved,
                     veto_suggested_pivot.as_deref(),
                 );

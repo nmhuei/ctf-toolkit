@@ -116,6 +116,7 @@ pub async fn handle_bot(
             no_decompose,
             decomposer_model,
             specialist_model,
+            exclude,
         } => {
             let req = run::BotRunCmd {
                 challenge,
@@ -140,6 +141,7 @@ pub async fn handle_bot(
                 no_decompose,
                 decomposer_model,
                 specialist_model,
+                exclude,
             };
             run::handle_bot_run(req, global, config, sink, cancel).await
         }

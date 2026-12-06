@@ -1106,11 +1106,11 @@ fn is_zero_token_or_filter_scout_failure(res: &CtfResult<ScoutTurnResult>, scout
             if scout_turn_produced_report(r, scout_dir) {
                 return false;
             }
-            if r.usage.total_tokens == 0 || r.unavailable {
+            if r.usage.total_tokens == 0 {
                 return true;
             }
             let low = r.reason.to_ascii_lowercase();
-            low.contains("filter")
+            let is_filter_or_quota = low.contains("filter")
                 || low.contains("refus")
                 || low.contains("quota")
                 || low.contains("429")
@@ -1118,7 +1118,8 @@ fn is_zero_token_or_filter_scout_failure(res: &CtfResult<ScoutTurnResult>, scout
                 || low.contains("exhaust")
                 || low.contains("empty")
                 || low.contains("0 token")
-                || low.contains("blocked")
+                || low.contains("blocked");
+            is_filter_or_quota || (r.unavailable && r.usage.total_tokens < 4_000)
         }
     }
 }

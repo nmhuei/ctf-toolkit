@@ -46,7 +46,7 @@ pub const DEFAULT_FIRST_EVENT_TIMEOUT_SECS: u64 = 90;
 pub const DEFAULT_IDLE_EVENT_TIMEOUT_SECS: u64 = 120;
 pub const DEFAULT_PROCESS_WAIT_TIMEOUT_SECS: u64 = 15;
 pub const DEFAULT_SOLVER_MAX_TOOL_CALLS_PER_TURN: u32 = 80;
-pub const DEFAULT_SCOUT_MAX_TOOL_CALLS_PER_TURN: u32 = 16;
+pub const DEFAULT_SCOUT_MAX_TOOL_CALLS_PER_TURN: u32 = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StreamWatchdogConfig {

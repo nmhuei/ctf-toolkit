@@ -873,6 +873,56 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         None
     }
 
+    fn select_healthy_escalation_model(
+        &self,
+        ctx: &SlotRunContext,
+        state: &SlotState,
+        prefer_cross_family: bool,
+    ) -> Option<String> {
+        let mut blocked_plus_unhealthy = lock_unpoisoned(&ctx.filter_blocked_models).clone();
+        let now_esc = Utc::now().timestamp();
+        for spec in available_models() {
+            if self
+                .quota_monitor
+                .is_pool_low(quota_pool_for_model(spec.slug), now_esc)
+                || self.is_model_pool_protected_for_fallback(spec.slug)
+            {
+                blocked_plus_unhealthy.insert(spec.slug.to_owned());
+            }
+        }
+        let healthy_ladder: Vec<String> = ctx
+            .effective_ladder
+            .iter()
+            .filter(|m| !blocked_plus_unhealthy.contains(&resolve_model_alias(m)))
+            .cloned()
+            .collect();
+        let eff = if healthy_ladder.is_empty() {
+            &ctx.effective_ladder
+        } else {
+            &healthy_ladder
+        };
+        let picked = if prefer_cross_family {
+            select_cross_family_model(
+                &state.active_model,
+                &blocked_plus_unhealthy,
+                &ctx.profile.category,
+                eff,
+            )
+            .or_else(|| {
+                if self.config.budgets.until_solved {
+                    next_escalation_model_cycling(&state.active_model, eff)
+                } else {
+                    next_escalation_model(&state.active_model, eff)
+                }
+            })
+        } else if self.config.budgets.until_solved {
+            next_escalation_model_cycling(&state.active_model, eff)
+        } else {
+            next_escalation_model(&state.active_model, eff)
+        };
+        picked.filter(|m| resolve_model_alias(m) != resolve_model_alias(&state.active_model))
+    }
+
     pub(super) async fn handle_post_turn_outcome(
         &self,
         item: &ChallengeWorkItem,
@@ -2603,57 +2653,11 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                         } else if matches!(effective_loop_verdict, LoopVerdict::HardPivot { .. })
                             || outer_replan_triggered
                         {
-                            let mut blocked_plus_unhealthy =
-                                lock_unpoisoned(&ctx.filter_blocked_models).clone();
-                            let now_esc = Utc::now().timestamp();
-                            for spec in available_models() {
-                                if self
-                                    .quota_monitor
-                                    .is_pool_low(quota_pool_for_model(spec.slug), now_esc)
-                                    || self.is_model_pool_protected_for_fallback(spec.slug)
-                                {
-                                    blocked_plus_unhealthy.insert(spec.slug.to_owned());
-                                }
-                            }
-                            select_cross_family_model(
-                                &state.active_model,
-                                &blocked_plus_unhealthy,
-                                &ctx.profile.category,
-                                &ctx.effective_ladder,
-                            )
-                            .or_else(|| {
-                                let healthy_ladder: Vec<String> = ctx
-                                    .effective_ladder
-                                    .iter()
-                                    .filter(|m| {
-                                        let r = resolve_model_alias(m);
-                                        !blocked_plus_unhealthy.contains(&r)
-                                    })
-                                    .cloned()
-                                    .collect();
-                                let eff = if healthy_ladder.is_empty() {
-                                    &ctx.effective_ladder
-                                } else {
-                                    &healthy_ladder
-                                };
-                                if self.config.budgets.until_solved {
-                                    next_escalation_model_cycling(&state.active_model, eff)
-                                } else {
-                                    next_escalation_model(&state.active_model, eff)
-                                }
-                            })
-                        } else if self.config.budgets.until_solved {
-                            next_escalation_model_cycling(
-                                &state.active_model,
-                                &ctx.effective_ladder,
-                            )
+                            self.select_healthy_escalation_model(ctx, state, true)
                         } else {
-                            next_escalation_model(&state.active_model, &ctx.effective_ladder)
+                            self.select_healthy_escalation_model(ctx, state, false)
                         };
-                        if let Some(next_m) = next_m
-                            && resolve_model_alias(&next_m)
-                                != resolve_model_alias(&state.active_model)
-                        {
+                        if let Some(next_m) = next_m {
                             state.active_model = next_m;
                             state.accum.model_switches =
                                 state.accum.model_switches.saturating_add(1);
@@ -2780,23 +2784,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                             Some(&ctx.profile.category),
                         )
                     } else {
-                        let shared_blocked = lock_unpoisoned(&ctx.filter_blocked_models).clone();
-                        select_cross_family_model(
-                            &state.active_model,
-                            &shared_blocked,
-                            &ctx.profile.category,
-                            &ctx.effective_ladder,
-                        )
-                        .or_else(|| {
-                            if self.config.budgets.until_solved {
-                                next_escalation_model_cycling(
-                                    &state.active_model,
-                                    &ctx.effective_ladder,
-                                )
-                            } else {
-                                next_escalation_model(&state.active_model, &ctx.effective_ladder)
-                            }
-                        })
+                        self.select_healthy_escalation_model(ctx, state, true)
                     };
                     if let Some(next_m) = next_m {
                         state.active_model = next_m;
@@ -2848,10 +2836,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                 Some(&ctx.profile.category),
                             )
                         })
-                    } else if self.config.budgets.until_solved {
-                        next_escalation_model_cycling(&state.active_model, &ctx.effective_ladder)
                     } else {
-                        next_escalation_model(&state.active_model, &ctx.effective_ladder)
+                        self.select_healthy_escalation_model(ctx, state, false)
                     };
                     if let Some(next_m) = next_m {
                         state.active_model = next_m;
@@ -3070,27 +3056,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                         || stage_escalated_needs_model_switch
                         || matches!(effective_loop_verdict, LoopVerdict::HardPivot { .. })
                     {
-                        let shared_blocked = lock_unpoisoned(&ctx.filter_blocked_models).clone();
-                        select_cross_family_model(
-                            &state.active_model,
-                            &shared_blocked,
-                            &ctx.profile.category,
-                            &ctx.effective_ladder,
-                        )
-                        .or_else(|| {
-                            if self.config.budgets.until_solved {
-                                next_escalation_model_cycling(
-                                    &state.active_model,
-                                    &ctx.effective_ladder,
-                                )
-                            } else {
-                                next_escalation_model(&state.active_model, &ctx.effective_ladder)
-                            }
-                        })
-                    } else if self.config.budgets.until_solved {
-                        next_escalation_model_cycling(&state.active_model, &ctx.effective_ladder)
+                        self.select_healthy_escalation_model(ctx, state, true)
                     } else {
-                        next_escalation_model(&state.active_model, &ctx.effective_ladder)
+                        self.select_healthy_escalation_model(ctx, state, false)
                     };
                     if let Some(next_m) = next_m {
                         state.active_model = next_m;

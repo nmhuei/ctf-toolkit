@@ -86,6 +86,7 @@ pub struct BotRunCmd {
     pub no_decompose: bool,
     pub decomposer_model: Option<String>,
     pub specialist_model: Option<String>,
+    pub exclude: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -880,7 +881,27 @@ pub async fn handle_bot_run(
 
     let ws = require_bot_workspace(global, config)?;
     let db = WorkspaceDb::open(&ws)?;
-    let targets = filter_target_challenges(&db, req.challenge.as_deref(), req.category.as_deref())?;
+    let mut targets =
+        filter_target_challenges(&db, req.challenge.as_deref(), req.category.as_deref())?;
+    if !req.exclude.is_empty() {
+        let needles: Vec<String> = req
+            .exclude
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !needles.is_empty() {
+            targets.retain(|ch| {
+                let id_l = ch.id.as_str().to_ascii_lowercase();
+                let name_l = ch.name.to_ascii_lowercase();
+                let raw_cat_l = ch.category.to_ascii_lowercase();
+                let cat_l = ch.canonical_category.to_ascii_lowercase();
+                !needles.iter().any(|n| {
+                    id_l == *n || name_l.contains(n) || raw_cat_l == *n || cat_l == *n
+                })
+            });
+        }
+    }
 
     let flag_format = req
         .flag_format

@@ -521,6 +521,14 @@ pub enum BotAction {
             help = "Override isolated formal specialist model slug or alias (default: gemini-4-neon-xhigh)"
         )]
         specialist_model: Option<String>,
+
+        #[arg(
+            long,
+            value_delimiter = ',',
+            value_name = "FILTER",
+            help = "Exclude challenges matching ID, slug, or name substring (repeatable or comma-separated)"
+        )]
+        exclude: Vec<String>,
     },
 
     #[command(about = "Inspect bot orchestrator state, paired workers, and category telemetry")]
