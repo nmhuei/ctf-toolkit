@@ -57,6 +57,8 @@ use super::{
 
 const POST_SCOUT_FORMALIZER_TIMEOUT_SECS: u64 = 20;
 const MAX_PLAN_CHURN_FREE_TURNS: u32 = 1;
+const OPENCODE_COOLDOWN_FILTER_RESET_MIN_SECS: i64 = 300;
+const OPENCODE_COOLDOWN_FILTER_RESET_TRIGGER_SECS: u64 = 180;
 
 fn fast_failure_backoff_secs(consecutive_fast_failures: u32) -> u64 {
     match consecutive_fast_failures {
@@ -465,13 +467,14 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .as_secs();
         let agy_available = !matches!(self.backend.launch_mode(), LaunchMode::OpenCode)
             && (state.use_opencode_fallback || detect_agy_binary(&self.config.agy_binary).is_some());
+        let mut filter_reset_wait_cap_secs: Option<u64> = None;
         if agy_available && rem_wall >= MIN_TURN_REMAINING_SECS {
             let shared_blocked = lock_unpoisoned(&ctx.filter_blocked_models).clone();
             let fb_run_id = format!(
                 "{}-s{}-{}-oc2agy",
                 item.challenge.id, ctx.slot_index, state.attempt
             );
-            if let Some(healthy_agy) = self
+            let mut picked_agy = self
                 .select_dispatch_model_for_slot(
                     &self.config.default_solver_model,
                     &ctx.effective_ladder,
@@ -481,14 +484,56 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     cancel,
                 )
                 .await
-                .filter(|m| !m.starts_with("opencode/"))
+                .filter(|m| !m.starts_with("opencode/"));
+            let mut used_filter_reset = false;
+            if picked_agy.is_none()
+                && self.config.budgets.until_solved
+                && !shared_blocked.is_empty()
+                && cooldown_secs >= OPENCODE_COOLDOWN_FILTER_RESET_TRIGGER_SECS
             {
-                self.release_model_probe(&healthy_agy, &fb_run_id, Utc::now().timestamp());
+                let now_i64 = Utc::now().timestamp();
+                let since_last_reset = state
+                    .last_filter_reset_unix
+                    .map(|ts| now_i64.saturating_sub(ts));
+                let reset_allowed = since_last_reset
+                    .is_none_or(|elapsed| elapsed >= OPENCODE_COOLDOWN_FILTER_RESET_MIN_SECS);
+                if reset_allowed {
+                    let empty_blocked: HashSet<String> = HashSet::new();
+                    if let Some(reset_agy) = self
+                        .select_dispatch_model_for_slot(
+                            &self.config.default_solver_model,
+                            &ctx.effective_ladder,
+                            &empty_blocked,
+                            rem_wall,
+                            &fb_run_id,
+                            cancel,
+                        )
+                        .await
+                        .filter(|m| !m.starts_with("opencode/"))
+                    {
+                        picked_agy = Some(reset_agy);
+                        used_filter_reset = true;
+                    }
+                } else if let Some(elapsed) = since_last_reset {
+                    let rem_reset = OPENCODE_COOLDOWN_FILTER_RESET_MIN_SECS
+                        .saturating_sub(elapsed)
+                        .max(1);
+                    filter_reset_wait_cap_secs = u64::try_from(rem_reset).ok();
+                }
+            }
+            if let Some(healthy_agy) = picked_agy {
+                let now_i64 = Utc::now().timestamp();
+                self.release_model_probe(&healthy_agy, &fb_run_id, now_i64);
                 let prev_model = state.active_model.clone();
                 state.use_opencode_fallback = false;
                 state.prefer_agy_override = true;
-                state.opencode_handoff_cooldown_until_unix =
-                    Some(Utc::now().timestamp().saturating_add(90));
+                state.opencode_handoff_cooldown_until_unix = Some(now_i64.saturating_add(90));
+                if used_filter_reset {
+                    lock_unpoisoned(&ctx.filter_blocked_models).clear();
+                    state.tried_fallback_models.clear();
+                    state.last_filter_reset_unix = Some(now_i64);
+                    state.rephrase_tier = SafeRephraseTier::Tier2PureIoSpec;
+                }
                 state.active_model = healthy_agy.clone();
                 state.resume_session_id = None;
                 state.pending_surgical_repair = false;
@@ -498,16 +543,22 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 if !state.models_used.contains(&state.active_model) {
                     state.models_used.push(state.active_model.clone());
                 }
+                let failover_label = if used_filter_reset {
+                    "opencode_all_cooled -> agy filter_reset failover"
+                } else {
+                    "opencode_all_cooled -> agy bidirectional failover"
+                };
                 append_scrubbed_live_log(
                     &ctx.live_log_path,
                     &format!(
-                        "slot_{} opencode_all_cooled -> agy bidirectional failover {} -> {}",
-                        ctx.slot_index, prev_model, healthy_agy
+                        "slot_{} {failover_label} {} -> {} tier={:?}",
+                        ctx.slot_index, prev_model, healthy_agy, state.rephrase_tier
                     ),
                     ctx.compiled_flag_regex.as_ref(),
                     None,
                 );
                 let attempt_now = state.attempt;
+                let tier_now = state.rephrase_tier;
                 ctx.status_writer.update_and_flush(true, |snap| {
                     snap.state = ChallengeBotState::ModelSwitch {
                         attempt: attempt_now,
@@ -515,6 +566,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                         to_model: healthy_agy.clone(),
                     };
                     snap.active_model = healthy_agy.clone();
+                    snap.rephrase_tier = tier_now;
                     if let Some(p) = snap
                         .pairs
                         .iter_mut()
@@ -551,7 +603,10 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 state.attempt,
             )));
         }
-        let sleep_secs = cooldown_secs.min(rem_wall);
+        let sleep_secs = match filter_reset_wait_cap_secs {
+            Some(cap) => cooldown_secs.min(rem_wall).min(cap),
+            None => cooldown_secs.min(rem_wall),
+        };
         if sleep_secs > 0 {
             append_scrubbed_live_log(
                 &ctx.live_log_path,
@@ -1890,32 +1945,46 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                 .await
                             {
                                 Some(StageFormalizerOutcome::Refused { reason }) => {
-                                    if self
-                                        .try_handoff_to_opencode(
-                                            item,
+                                    if !zero_tool_hard_block && switched_model {
+                                        append_scrubbed_live_log(
+                                            &ctx.live_log_path,
+                                            &format!(
+                                                "slot_{} formalizer_refused_continuing_tier2 next_model={}",
+                                                ctx.slot_index, state.active_model
+                                            ),
+                                            ctx.compiled_flag_regex.as_ref(),
+                                            None,
+                                        );
+                                    } else {
+                                        if self
+                                            .try_handoff_to_opencode(
+                                                item,
+                                                ctx,
+                                                state,
+                                                "filter_exhausted",
+                                            )
+                                            .await
+                                        {
+                                            return None;
+                                        }
+                                        state.shutdown_phase1().await;
+                                        salvage_post_turn_without_stage_reverify(state, ctx);
+                                        broadcast_slot_salvaged_if_useful(
                                             ctx,
                                             state,
-                                            "filter_exhausted",
+                                            &item.challenge.id,
+                                            "formalizer_refused",
                                         )
-                                        .await
-                                    {
-                                        return None;
+                                        .await;
+                                        return Some(SlotExit::simple(
+                                            ChallengeBotState::QuarantinedRefused {
+                                                reason: format!(
+                                                    "stage formalizer refused: {reason}"
+                                                ),
+                                            },
+                                            state.attempt,
+                                        ));
                                     }
-                                    state.shutdown_phase1().await;
-                                    salvage_post_turn_without_stage_reverify(state, ctx);
-                                    broadcast_slot_salvaged_if_useful(
-                                        ctx,
-                                        state,
-                                        &item.challenge.id,
-                                        "formalizer_refused",
-                                    )
-                                    .await;
-                                    return Some(SlotExit::simple(
-                                        ChallengeBotState::QuarantinedRefused {
-                                            reason: format!("stage formalizer refused: {reason}"),
-                                        },
-                                        state.attempt,
-                                    ));
                                 }
                                 Some(StageFormalizerOutcome::Formalized { .. }) => {}
                                 _ if zero_tool_hard_block

@@ -88,6 +88,8 @@ pub struct BotRunCmd {
     pub specialist_model: Option<String>,
     pub exclude: Vec<String>,
     pub target: Vec<String>,
+    pub callback_url: Option<String>,
+    pub public_tunnel: bool,
 }
 
 #[derive(Serialize)]
@@ -1119,6 +1121,17 @@ pub async fn handle_bot_run(
     }
     if req.auto_submit {
         bot_cfg.auto_submit = true;
+    }
+    if let Some(cb_url) = req
+        .callback_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        bot_cfg.public_callback_url = Some(cb_url.trim_end_matches('/').to_owned());
+    }
+    if req.public_tunnel {
+        bot_cfg.enable_public_tunnel = true;
     }
     bot_cfg.normalize_models();
 

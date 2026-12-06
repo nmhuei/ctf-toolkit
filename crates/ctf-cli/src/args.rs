@@ -548,6 +548,19 @@ pub enum BotAction {
             help = "Override live target URL or nc/ncat endpoint (repeatable for multi-endpoint challenges)"
         )]
         target: Vec<String>,
+
+        #[arg(
+            long = "callback-url",
+            value_name = "URL",
+            help = "Public HTTP(S) callback base URL reachable from remote internet targets"
+        )]
+        callback_url: Option<String>,
+
+        #[arg(
+            long = "public-tunnel",
+            help = "Opt-in ephemeral cloudflared quick tunnel exposing the local callback hub for remote non-loopback targets"
+        )]
+        public_tunnel: bool,
     },
 
     #[command(about = "Inspect bot orchestrator state, paired workers, and category telemetry")]
@@ -1538,6 +1551,26 @@ mod tests {
                 ref challenge,
                 kind: ChallengePathKind::Solver,
             }) if challenge == "X3Renderer"
+        ));
+        let tunnel_cmd = Cli::try_parse_from([
+            "ctf",
+            "bot",
+            "run",
+            "X3Renderer",
+            "--public-tunnel",
+            "--callback-url",
+            "https://cb.example.com",
+        ])
+        .map_err(|e| e.to_string())?;
+        assert!(matches!(
+            tunnel_cmd.command,
+            Some(Command::Bot {
+                action: BotAction::Run {
+                    public_tunnel: true,
+                    callback_url: Some(ref cb),
+                    ..
+                }
+            }) if cb == "https://cb.example.com"
         ));
         Ok(())
     }

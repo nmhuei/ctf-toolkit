@@ -196,7 +196,10 @@ fn build_turn_extra_env(
                 continue;
             }
             match k.as_str() {
-                "LOCAL_CANARY_FLAG" => {}
+                "LOCAL_CANARY_FLAG"
+                | "CTF_CALLBACK_URL"
+                | "CTF_PUBLIC_CALLBACK_URL"
+                | "CTF_CALLBACK_REACHABILITY" => {}
                 "TARGET_URL" | "CTF_TARGET_URL" | "URL" | "CTF_URL" => {
                     env.entry(String::from("LOCAL_TARGET_URL"))
                         .or_insert_with(|| v.clone());
@@ -241,16 +244,49 @@ fn build_turn_extra_env(
                     .or_insert_with(|| local_url.to_owned());
             }
         }
+        if let Some(pub_url) = lease
+            .public_callback_url()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            env.insert(String::from("CTF_PUBLIC_CALLBACK_URL"), pub_url.to_owned());
+            env.insert(String::from("CTF_CALLBACK_URL"), pub_url.to_owned());
+            env.insert(
+                String::from("CTF_CALLBACK_REACHABILITY"),
+                lease
+                    .callback_reachability()
+                    .unwrap_or("public_tunnel")
+                    .to_owned(),
+            );
+        }
         if let Some(cb_url) = lease.callback_url().map(str::trim).filter(|s| !s.is_empty()) {
             env.entry(String::from("CTF_LOCAL_CALLBACK_URL"))
                 .or_insert_with(|| cb_url.to_owned());
-            if remote_non_loopback {
-                env.entry(String::from("CTF_CALLBACK_REACHABILITY"))
-                    .or_insert_with(|| String::from("loopback_only"));
-            } else {
-                env.entry(String::from("CTF_CALLBACK_URL"))
-                    .or_insert_with(|| cb_url.to_owned());
+            if lease.public_callback_url().is_none() {
+                if remote_non_loopback {
+                    env.entry(String::from("CTF_CALLBACK_REACHABILITY"))
+                        .or_insert_with(|| String::from("loopback_only"));
+                } else {
+                    env.entry(String::from("CTF_CALLBACK_URL"))
+                        .or_insert_with(|| cb_url.to_owned());
+                }
             }
+        }
+        if let Some(ctrl_url) = lease
+            .callback_control_url()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            env.entry(String::from("CTF_CALLBACK_CONTROL_URL"))
+                .or_insert_with(|| ctrl_url.to_owned());
+        }
+        if let Some(ctrl_tok) = lease
+            .callback_control_token()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            env.entry(String::from("CTF_CALLBACK_CONTROL_TOKEN"))
+                .or_insert_with(|| ctrl_tok.to_owned());
         }
         if let Some(cb_port) = lease.callback_port() {
             env.entry(String::from("CTF_CALLBACK_PORT"))
@@ -483,6 +519,7 @@ pub(super) struct SlotState {
     pub(super) instance_endpoint_id: Option<TargetEndpointIdentity>,
     pub(super) use_opencode_fallback: bool,
     pub(super) opencode_handoff_cooldown_until_unix: Option<i64>,
+    pub(super) last_filter_reset_unix: Option<i64>,
     pub(super) prefer_agy_override: bool,
     pub(super) resumed_from_checkpoint: bool,
     pub(super) self_emitted_seqs: HashSet<u64>,
@@ -1972,6 +2009,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             instance_endpoint_id: endpoint_id,
             use_opencode_fallback: false,
             opencode_handoff_cooldown_until_unix: None,
+            last_filter_reset_unix: None,
             prefer_agy_override: false,
             resumed_from_checkpoint,
             self_emitted_seqs: HashSet::new(),
@@ -2514,12 +2552,20 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     .get("LOCAL_CANARY_FLAG")
                     .is_some_and(|s| !s.trim().is_empty());
             let callback_url_for_prompt =
-                if state.rephrase_tier != SafeRephraseTier::None && local_url_for_prompt.is_none() {
+                if state.rephrase_tier != SafeRephraseTier::None
+                    && local_url_for_prompt.is_none()
+                    && ctx
+                        .local_env
+                        .as_deref()
+                        .and_then(|e| e.public_callback_url())
+                        .is_none()
+                {
                     None
                 } else {
                     ctx.local_env
                         .as_deref()
-                        .and_then(|e| e.callback_url())
+                        .and_then(|e| e.public_callback_url().or_else(|| e.callback_url()))
+                        .or_else(|| turn_extra_env.get("CTF_PUBLIC_CALLBACK_URL").map(String::as_str))
                         .or_else(|| turn_extra_env.get("CTF_CALLBACK_URL").map(String::as_str))
                 };
             let instance_epoch_for_prompt = state.instance_endpoint_id.as_ref().map(|ep| {

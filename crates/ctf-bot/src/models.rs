@@ -521,6 +521,10 @@ pub struct BotConfig {
     pub opencode_provider_priority: Vec<String>,
     #[serde(default)]
     pub opencode_fallback: bool,
+    #[serde(default)]
+    pub public_callback_url: Option<String>,
+    #[serde(default)]
+    pub enable_public_tunnel: bool,
     pub budgets: BotBudgets,
     pub topology_override: TopologyOverride,
 }
@@ -548,6 +552,8 @@ impl Default for BotConfig {
             opencode_models: Vec::new(),
             opencode_provider_priority: Vec::new(),
             opencode_fallback: false,
+            public_callback_url: None,
+            enable_public_tunnel: false,
             budgets: BotBudgets::default(),
             topology_override: TopologyOverride::default(),
         }

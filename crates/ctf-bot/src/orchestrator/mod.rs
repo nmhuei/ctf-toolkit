@@ -57,7 +57,7 @@ use crate::stream::{AgyUsage, ToolOutputEntry};
 use breaker::{
     FinalizeChallengeInput, PlannerStageInput, finalize_challenge_outcome, take_recon_usage,
 };
-use local_env::LocalEnvLease;
+use local_env::{LocalEnvLease, LocalEnvStartOptions};
 use scout::{
     SurplusReconParams, append_bus_blocking, drain_race_tasks, shutdown_recon_join_set,
 };
@@ -2159,6 +2159,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         let enable_compose = challenge_verifier.config.allow_canary_compose
             || category_pre_analysis.verifier_hints.prefer_compose_canary;
         let enable_oob_callback = profile.category == "web"
+            || self.config.enable_public_tunnel
+            || self.config.public_callback_url.is_some()
             || category_pre_analysis.sub_archetypes.iter().any(|s| {
                 let low = s.to_ascii_lowercase();
                 low.contains("xss")
@@ -2168,6 +2170,15 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     || low.contains("webhook")
                     || low.contains("dom")
             });
+        let initial_target_env = extract_target_env(item);
+        let remote_target_is_non_loopback = is_remote_non_loopback_env(&initial_target_env);
+        let local_env_opts = LocalEnvStartOptions {
+            enable_compose,
+            enable_oob_callback,
+            public_callback_url: self.config.public_callback_url.clone(),
+            enable_public_tunnel: self.config.enable_public_tunnel,
+            remote_target_is_non_loopback,
+        };
 
         let mut recon_join_set = self.spawn_surplus_recon_scouts(SurplusReconParams {
             item,
@@ -2212,8 +2223,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     _ = tokio::time::sleep_until(wall_deadline) => None,
                     res = LocalEnvLease::start_for_challenge(
                         &item.challenge_dir,
-                        enable_compose,
-                        enable_oob_callback,
+                        local_env_opts,
                     ) => res,
                 }
             },
@@ -2223,10 +2233,11 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             append_scrubbed_live_log(
                 &live_log_path,
                 &format!(
-                    "local_env_ready target_url={} canary={} callback_url={}",
+                    "local_env_ready target_url={} canary={} callback_url={} public_callback_url={}",
                     env_lease.local_target_url().unwrap_or("none"),
                     env_lease.has_local_canary(),
                     env_lease.callback_url().unwrap_or("none"),
+                    env_lease.public_callback_url().unwrap_or("none"),
                 ),
                 compiled_flag_regex.as_ref(),
                 None,

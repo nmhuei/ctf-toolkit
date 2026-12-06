@@ -118,6 +118,8 @@ pub async fn handle_bot(
             specialist_model,
             exclude,
             target,
+            callback_url,
+            public_tunnel,
         } => {
             let req = run::BotRunCmd {
                 challenge,
@@ -144,6 +146,8 @@ pub async fn handle_bot(
                 specialist_model,
                 exclude,
                 target,
+                callback_url,
+                public_tunnel,
             };
             run::handle_bot_run(req, global, config, sink, cancel).await
         }

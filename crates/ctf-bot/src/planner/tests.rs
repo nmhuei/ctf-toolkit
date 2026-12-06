@@ -1746,6 +1746,20 @@ fn surgical_repair_local_env_exports_brief_and_dynamic_tail_keep_prefix_stable()
     assert!(local_env.contains("raw canary value intentionally withheld"));
     assert!(local_env.contains("Local Loopback HTTP Listener"));
     assert!(local_env.contains("http://127.0.0.1:19999/cb"));
+    assert!(local_env.contains("CTF_CALLBACK_CONTROL_URL"));
+    let public_env = render_local_env_section(
+        None,
+        false,
+        Some("https://demo-hub.trycloudflare.com"),
+        Some("https://target.example.com:1337/"),
+        &[],
+    )
+    .ok_or_else(|| ctf_core::error::CtfError::internal("expected public callback env section"))?;
+    assert!(public_env.contains("Public Callback & Route-Hosting Hub"));
+    assert!(public_env.contains("https://demo-hub.trycloudflare.com"));
+    assert!(public_env.contains("CTF_CALLBACK_CONTROL_URL"));
+    assert!(!public_env.to_ascii_lowercase().contains("exploit"));
+    assert!(!public_env.to_ascii_lowercase().contains("exfil"));
     assert!(local_env.contains("Active Service Endpoint"));
     assert!(local_env.contains("epoch-7a9b"));
     assert!(local_env.contains("2 prior container endpoint(s) rotated and invalidated"));

@@ -540,19 +540,26 @@ pub fn render_local_env_section(
     if let Some(cb) = callback_clean {
         let ep_is_remote = epoch_clean.as_deref().is_some_and(|ep| {
             let low = ep.to_ascii_lowercase();
-            !low.contains("127.0.0.1")
+            let looks_like_endpoint =
+                low.contains("://") || low.contains('.') || low.contains(':');
+            looks_like_endpoint
+                && !low.contains("127.0.0.1")
                 && !low.contains("localhost")
                 && !low.contains("[::1]")
                 && !low.contains("0.0.0.0")
         });
         let cb_is_loopback = cb.contains("127.0.0.1") || cb.contains("localhost");
-        if ep_is_remote && cb_is_loopback {
+        if !cb_is_loopback {
             lines.push(format!(
-                "- Local Loopback HTTP Listener: `{cb}` (LOCAL-ONLY for local Docker/compose tests; UNREACHABLE from remote internet bots — NEVER send `127.0.0.1` to a remote target; use same-origin exfil or a public callback/tunnel such as `cloudflared` if installed)."
+                "- Public Callback & Route-Hosting Hub: `{cb}` (`$CTF_CALLBACK_URL`, `$CTF_PUBLIC_CALLBACK_URL` — internet-reachable from remote services). Register HTTP routes with `POST $CTF_CALLBACK_CONTROL_URL/routes/<path>` (header `X-CTF-Token: $CTF_CALLBACK_CONTROL_TOKEN`, optional `X-CTF-Content-Type`, `X-CTF-Status`), poll received requests with `GET $CTF_CALLBACK_CONTROL_URL/hits?since=0`, and clear hits with `POST $CTF_CALLBACK_CONTROL_URL/reset` (CORS `*` enabled)."
+            ));
+        } else if ep_is_remote {
+            lines.push(format!(
+                "- Local Loopback HTTP Listener: `{cb}` (LOCAL-ONLY for local Docker/compose tests; UNREACHABLE from remote internet services — do NOT send `127.0.0.1` to a remote target; use same-origin retrieval or a public callback tunnel such as `cloudflared` if installed)."
             ));
         } else {
             lines.push(format!(
-                "- Local Loopback HTTP Listener: `{cb}` (local loopback verification endpoint for HTTP callback checks)."
+                "- Local Loopback HTTP Listener: `{cb}` (programmable local loopback hub; register routes via `POST $CTF_CALLBACK_CONTROL_URL/routes/<path>` with `X-CTF-Token: $CTF_CALLBACK_CONTROL_TOKEN` and poll received requests via `GET $CTF_CALLBACK_CONTROL_URL/hits?since=0`)."
             ));
         }
     }

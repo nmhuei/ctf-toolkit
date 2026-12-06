@@ -1154,7 +1154,22 @@ impl WorkspaceMcpBackend {
                 initial_stage_plan: None,
                 initial_stage_witnesses: Vec::new(),
             };
-            let env = extract_target_env(&work_item);
+            let mut env = extract_target_env(&work_item);
+            for key in [
+                "CTF_PUBLIC_CALLBACK_URL",
+                "CTF_CALLBACK_URL",
+                "CTF_LOCAL_CALLBACK_URL",
+                "CTF_CALLBACK_PORT",
+                "CTF_CALLBACK_CONTROL_URL",
+                "CTF_CALLBACK_CONTROL_TOKEN",
+                "CTF_CALLBACK_REACHABILITY",
+            ] {
+                if let Ok(val) = std::env::var(key)
+                    && !val.trim().is_empty()
+                {
+                    env.entry(String::from(key)).or_insert(val);
+                }
+            }
             let live = has_authoritative_live_target(&work_item)
                 || env
                     .get("TARGET_URL")
