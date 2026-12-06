@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WyrmFlag Bridge</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --ring: #1e293b;
+      --surface: #111827;
+      --text: #e2e8f0;
+      --muted: #64748b;
+      --on: #22c55e;
+      --warn: #f59e0b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 196px;
+      padding: 18px 16px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      user-select: none;
+    }
+
+    .brand {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .power-btn {
+      width: 84px;
+      height: 84px;
+      border-radius: 999px;
+      border: 2px solid var(--ring);
+      background: radial-gradient(circle at 50% 35%, #1a2335 0%, var(--surface) 75%);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      outline: none;
+      transition: transform 140ms ease, border-color 180ms ease, color 180ms ease, box-shadow 220ms ease;
+    }
+
+    .power-btn:hover {
+      border-color: #334155;
+      color: #cbd5e1;
+    }
+
+    .power-btn:active {
+      transform: scale(0.94);
+    }
+
+    .power-btn:focus-visible {
+      box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.35);
+    }
+
+    .power-btn svg {
+      width: 34px;
+      height: 34px;
+      stroke: currentColor;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+
+    body[data-state="on"] .power-btn {
+      border-color: var(--on);
+      color: var(--on);
+      box-shadow: 0 0 24px rgba(34, 197, 94, 0.32), inset 0 0 14px rgba(34, 197, 94, 0.14);
+    }
+
+    body[data-state="connecting"] .power-btn {
+      border-color: var(--warn);
+      color: var(--warn);
+      box-shadow: 0 0 20px rgba(245, 158, 11, 0.25);
+      animation: pulse 1.1s ease-in-out infinite;
+    }
+
+    body[data-state="offline"] .power-btn {
+      border-color: rgba(245, 158, 11, 0.55);
+      color: var(--warn);
+    }
+
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 12px rgba(245, 158, 11, 0.18); }
+      50% { box-shadow: 0 0 24px rgba(245, 158, 11, 0.42); }
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--muted);
+      transition: background 180ms ease, box-shadow 180ms ease;
+    }
+
+    body[data-state="on"] .status { color: #dcfce7; }
+    body[data-state="on"] .dot {
+      background: var(--on);
+      box-shadow: 0 0 8px var(--on);
+    }
+
+    body[data-state="connecting"] .status,
+    body[data-state="offline"] .status { color: #fef3c7; }
+    body[data-state="connecting"] .dot,
+    body[data-state="offline"] .dot { background: var(--warn); }
+  </style>
+</head>
+<body data-state="off">
+  <div class="brand">WyrmFlag</div>
+  <button id="toggle" class="power-btn" type="button" aria-label="Toggle WyrmFlag Bridge">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3v8" />
+      <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+    </svg>
+  </button>
+  <div class="status">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="label">Off</span>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
