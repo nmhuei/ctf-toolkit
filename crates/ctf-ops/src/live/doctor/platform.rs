@@ -246,6 +246,7 @@ async fn check_platform_detect(
     let opts = DetectionOptions {
         force_platform: platform_hint.map(str::to_owned),
         token,
+        global_specs_dir: Some(global_specs_dir),
         workspace_specs_dir: ws_specs_dir,
         ..DetectionOptions::default()
     };

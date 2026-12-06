@@ -24,7 +24,8 @@ pub use declarative::{
     BUILTIN_ASISCTF_TOML, BUILTIN_CYLAB_TOML, BUILTIN_HTBCTF_TOML, BUILTIN_NOCTF_TOML,
     BUILTIN_PICOCTF_TOML, BUILTIN_TFCCTF_TOML, BoundedPaginator, CsrfFromCookie, DEFAULT_MAX_ITEMS,
     DEFAULT_MAX_PAGES, DeclarativeAdapter, DeclarativeSpec, JsonExpr, PageAcceptResult,
-    PaginationStopReason, load_builtin_specs, load_specs_registry,
+    PaginationStopReason, SEALED_NATIVE_PLATFORM_KEYS, SpecLoadIssue, load_builtin_specs,
+    load_specs_registry, load_specs_registry_with_issues,
 };
 pub use detector::{
     CanaryBaseline, DetectionOptions, DetectionOutcome, NormalizedTarget, PlatformDetector,

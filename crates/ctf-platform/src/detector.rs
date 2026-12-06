@@ -639,6 +639,8 @@ struct ProbeOutcome {
 pub struct PlatformDetector {
     client: Arc<CtfHttpClient>,
     specs: Vec<DeclarativeSpec>,
+    global_specs_dir: Option<PathBuf>,
+    workspace_specs_dir: Option<PathBuf>,
     prefer_bridge: Arc<AtomicBool>,
 }
 
@@ -648,6 +650,8 @@ impl PlatformDetector {
         Ok(Self {
             client,
             specs,
+            global_specs_dir: None,
+            workspace_specs_dir: None,
             prefer_bridge: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -666,6 +670,8 @@ impl PlatformDetector {
         Ok(Self {
             client,
             specs,
+            global_specs_dir: global_dir.map(std::path::Path::to_path_buf),
+            workspace_specs_dir: workspace_dir.map(std::path::Path::to_path_buf),
             prefer_bridge: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -850,10 +856,15 @@ impl PlatformDetector {
 
     fn effective_specs(&self, opts: &DetectionOptions) -> CtfResult<Vec<DeclarativeSpec>> {
         if opts.global_specs_dir.is_some() || opts.workspace_specs_dir.is_some() {
-            let reg = load_specs_registry(
-                opts.global_specs_dir.as_deref(),
-                opts.workspace_specs_dir.as_deref(),
-            )?;
+            let eff_global = opts
+                .global_specs_dir
+                .as_deref()
+                .or(self.global_specs_dir.as_deref());
+            let eff_ws = opts
+                .workspace_specs_dir
+                .as_deref()
+                .or(self.workspace_specs_dir.as_deref());
+            let reg = load_specs_registry(eff_global, eff_ws)?;
             return Ok(reg.list().into_iter().map(|e| e.metadata.clone()).collect());
         }
         Ok(self.specs.clone())
@@ -1229,12 +1240,16 @@ impl PlatformDetector {
                     .find(|s| s.key == other)
                     .cloned()
                     .ok_or_else(|| CtfError::not_found("platform adapter", other))?;
-                Arc::new(DeclarativeAdapter::new(
+                let adapter = Arc::new(DeclarativeAdapter::new(
                     spec,
                     target.base_url.clone(),
                     Arc::clone(&self.client),
                     confidence,
-                )?)
+                )?);
+                if self.prefer_bridge.load(Ordering::Relaxed) {
+                    adapter.set_prefer_bridge(true);
+                }
+                adapter
             }
         };
         let info = platform.info();
@@ -1347,7 +1362,7 @@ async fn run_single_probe(
             client,
             req.with_timeout(Duration::from_secs(8)),
             prefer_bridge,
-            true,
+            false,
         )
         .await
         else {
@@ -2281,6 +2296,54 @@ mod tests {
         ));
 
         srv.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn detector_preserves_global_specs_when_workspace_dir_option_set() -> CtfResult<()> {
+        let base_tmp = std::env::temp_dir().join(format!(
+            "ctf_detector_global_preserve_{}",
+            crate::util::random_hex(6)
+        ));
+        let global_dir = base_tmp.join("global");
+        let ws_dir = base_tmp.join("ws");
+        std::fs::create_dir_all(&global_dir)?;
+        std::fs::create_dir_all(&ws_dir)?;
+        let global_spec = r#"
+key = "myglobalctf"
+display_name = "My Global CTF"
+html_markers = ["MY_GLOBAL_CTF_MARKER"]
+"#;
+        std::fs::write(global_dir.join("myglobalctf.toml"), global_spec)?;
+
+        let client = Arc::new(CtfHttpClient::new(ClientConfig::default())?);
+        let detector =
+            PlatformDetector::with_overrides(client, Some(&global_dir), Some(&ws_dir))?;
+        let target = NormalizedTarget::parse("https://global.example.org/")?;
+        let snapshot = RootSnapshot {
+            status: 200,
+            final_url: target.base_url.clone(),
+            headers: HeaderMap::new(),
+            body: String::from("<html><body>MY_GLOBAL_CTF_MARKER</body></html>"),
+            waf: WafVerdict::None,
+            set_cookie_names: HashSet::new(),
+            html_title: None,
+        };
+        let outcome = detector
+            .detect_with_snapshot(
+                &target,
+                &snapshot,
+                &DetectionOptions {
+                    workspace_specs_dir: Some(ws_dir.clone()),
+                    ..DetectionOptions::default()
+                },
+            )
+            .await?;
+        let _ = std::fs::remove_dir_all(&base_tmp);
+        assert!(matches!(
+            outcome,
+            DetectionOutcome::Detected { ref info, .. } if info.platform_key == "myglobalctf"
+        ));
         Ok(())
     }
 }

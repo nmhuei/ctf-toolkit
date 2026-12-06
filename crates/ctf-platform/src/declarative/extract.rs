@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use ctf_core::error::{CtfError, CtfResult};
 use ctf_core::models::{
-    AttachmentRef, Challenge, ChallengeId, FlagState, ScoreboardEntry, SolveState,
+    AttachmentRef, Challenge, ChallengeId, ContainerInfo, ContainerStatus, FlagState,
+    ScoreboardEntry, SolveState,
 };
 use scraper::{Html, Selector};
 use serde_json::Value;
@@ -82,6 +83,12 @@ impl JsonExpr {
                 inner,
                 depth + 1,
             )?)));
+        }
+        if trimmed.contains('(') || trimmed.contains(')') {
+            return Err(CtfError::validation(
+                "json_expr",
+                format!("malformed call expression '{trimmed}'"),
+            ));
         }
         let mut segments = Vec::new();
         for raw_seg in trimmed.split('.') {
@@ -777,6 +784,20 @@ pub fn map_challenge_item(
 
     let raw_json = serde_json::to_string(detail.unwrap_or(item)).ok();
 
+    let container = if spec.capabilities.dynamic_container
+        && (spec.container.is_some() || spec.endpoints.instance_start.is_some())
+    {
+        Some(ContainerInfo {
+            status: ContainerStatus::Stopped,
+            endpoint: None,
+            expires_at_unix: None,
+            remaining_secs: None,
+            renew_count: 0,
+        })
+    } else {
+        None
+    };
+
     Ok(Some(Challenge {
         id: ChallengeId::from(id_str),
         name,
@@ -792,7 +813,7 @@ pub fn map_challenge_item(
         files,
         solve_state,
         flag_state: FlagState::None,
-        container: None,
+        container,
         local_dir: None,
         raw_json,
     }))

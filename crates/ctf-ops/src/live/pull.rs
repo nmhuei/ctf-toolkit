@@ -182,6 +182,7 @@ impl PullService {
         let det_opts = DetectionOptions {
             force_platform: options.platform_hint.clone(),
             token: options.token.clone(),
+            global_specs_dir: Some(global_specs_dir),
             workspace_specs_dir: Some(workspace_specs_dir),
             ..DetectionOptions::default()
         };

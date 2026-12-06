@@ -4,11 +4,29 @@ use std::path::Path;
 use ctf_core::error::{CtfError, CtfResult};
 use ctf_core::extension::{ExtensionKey, ExtensionLayer, ExtensionRegistry};
 use ctf_core::models::PlatformCapabilities;
+use ctf_net::cookies::same_site_registrable_domain;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use super::extract::JsonExpr;
 use crate::traits::ContainerPolicy;
 use crate::util::percent_decode;
+
+pub const SEALED_NATIVE_PLATFORM_KEYS: &[&str] = &[
+    "ctfd",
+    "gzctf",
+    "rctf",
+    "traboda",
+    "custom_rest",
+    "generic_html",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecLoadIssue {
+    pub path: String,
+    pub layer: ExtensionLayer,
+    pub message: String,
+}
 
 pub const BUILTIN_ASISCTF_TOML: &str = include_str!("../../platforms/asisctf.toml");
 pub const BUILTIN_CYLAB_TOML: &str = include_str!("../../platforms/cylab.toml");
@@ -342,18 +360,225 @@ impl Default for DeclarativeSpec {
     }
 }
 
+fn validate_relative_endpoint(field: &str, raw: &str) -> CtfResult<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.starts_with("//") {
+        return Err(CtfError::validation(
+            field,
+            "declarative endpoint must be a relative path, not a scheme-relative URL",
+        ));
+    }
+    if let Some((delim_idx, delim_byte)) = trimmed
+        .bytes()
+        .enumerate()
+        .find(|(_, b)| matches!(*b, b':' | b'/' | b'?' | b'#'))
+        && delim_byte == b':'
+        && delim_idx > 0
+        && let Some(scheme_candidate) = trimmed.get(..delim_idx)
+        && scheme_candidate
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic())
+        && scheme_candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Err(CtfError::validation(
+            field,
+            format!(
+                "declarative endpoint must be a relative path, not an absolute URL ({scheme_candidate}:)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_optional_json_expr(field: &str, raw: Option<&str>) -> CtfResult<()> {
+    if let Some(expr) = raw
+        && !expr.trim().is_empty()
+    {
+        JsonExpr::parse(expr).map_err(|err| {
+            CtfError::validation(field, format!("invalid JsonExpr '{expr}': {err}"))
+        })?;
+    }
+    Ok(())
+}
+
+fn is_same_host_or_site(base_host: &str, target_host: &str) -> bool {
+    base_host.eq_ignore_ascii_case(target_host)
+        || same_site_registrable_domain(base_host, target_host)
+}
+
 impl DeclarativeSpec {
     pub fn from_toml_str(src: &str) -> CtfResult<Self> {
         let mut spec: Self = toml::from_str(src)?;
         let valid_key = ExtensionKey::new(&spec.key)?;
         spec.key = valid_key.as_str().to_owned();
+        if SEALED_NATIVE_PLATFORM_KEYS.contains(&spec.key.as_str()) {
+            return Err(CtfError::validation(
+                "platform_spec.key",
+                format!(
+                    "platform key '{}' is reserved for a built-in native adapter",
+                    spec.key
+                ),
+            ));
+        }
         if spec.display_name.trim().is_empty() {
             spec.display_name = spec.key.clone();
         }
         if !spec.throttle_secs.is_finite() || spec.throttle_secs <= 0.0 {
             spec.throttle_secs = 2.0;
         }
+        spec.validate()?;
         Ok(spec)
+    }
+
+    pub fn validate(&self) -> CtfResult<()> {
+        if let Some(ref routing) = self.api_routing {
+            if let Some(ref needle) = routing.host_contains {
+                let trimmed = needle.trim();
+                if trimmed.len() < 3 || trimmed.chars().all(|c| c == '.') {
+                    return Err(CtfError::validation(
+                        "api_routing.host_contains",
+                        "host_contains must be at least 3 non-dot characters",
+                    ));
+                }
+            }
+            for (field, raw_url) in [
+                ("api_routing.api_base_url", routing.api_base_url.as_deref()),
+                (
+                    "api_routing.manager_base_url",
+                    routing.manager_base_url.as_deref(),
+                ),
+            ] {
+                if let Some(u) = raw_url {
+                    let parsed = Url::parse(u).map_err(CtfError::from)?;
+                    if !matches!(parsed.scheme(), "http" | "https") {
+                        return Err(CtfError::validation(
+                            field,
+                            "api_routing URL must use http or https scheme",
+                        ));
+                    }
+                }
+            }
+        }
+
+        if let Some(ref probe) = self.probe {
+            validate_relative_endpoint("probe.path", &probe.path)?;
+        }
+        for (field, ep) in [
+            ("endpoints.auth_check", self.endpoints.auth_check.as_deref()),
+            ("endpoints.challenges", self.endpoints.challenges.as_deref()),
+            (
+                "endpoints.challenge_detail",
+                self.endpoints.challenge_detail.as_deref(),
+            ),
+            ("endpoints.submit", self.endpoints.submit.as_deref()),
+            ("endpoints.scoreboard", self.endpoints.scoreboard.as_deref()),
+            ("endpoints.rules", self.endpoints.rules.as_deref()),
+            (
+                "endpoints.event_times",
+                self.endpoints.event_times.as_deref(),
+            ),
+            ("endpoints.notices", self.endpoints.notices.as_deref()),
+            (
+                "endpoints.instance_start",
+                self.endpoints.instance_start.as_deref(),
+            ),
+            (
+                "endpoints.instance_stop",
+                self.endpoints.instance_stop.as_deref(),
+            ),
+            (
+                "endpoints.instance_extend",
+                self.endpoints.instance_extend.as_deref(),
+            ),
+            (
+                "endpoints.instance_status",
+                self.endpoints.instance_status.as_deref(),
+            ),
+        ] {
+            if let Some(path) = ep {
+                validate_relative_endpoint(field, path)?;
+            }
+        }
+
+        for (field, expr) in [
+            ("mapping.challenges_root", Some(self.mapping.challenges_root.as_str())),
+            ("mapping.detail_root", self.mapping.detail_root.as_deref()),
+            (
+                "mapping.categories_map_root",
+                self.mapping.categories_map_root.as_deref(),
+            ),
+            ("mapping.id", Some(self.mapping.id.as_str())),
+            ("mapping.name", Some(self.mapping.name.as_str())),
+            ("mapping.category", Some(self.mapping.category.as_str())),
+            ("mapping.points", Some(self.mapping.points.as_str())),
+            ("mapping.description", Some(self.mapping.description.as_str())),
+            ("mapping.author", self.mapping.author.as_deref()),
+            ("mapping.tags", self.mapping.tags.as_deref()),
+            ("mapping.hints", self.mapping.hints.as_deref()),
+            ("mapping.solved", self.mapping.solved.as_deref()),
+            ("mapping.solves_count", self.mapping.solves_count.as_deref()),
+            (
+                "mapping.connection_info",
+                self.mapping.connection_info.as_deref(),
+            ),
+            ("mapping.files", self.mapping.files.as_deref()),
+            (
+                "mapping.file_url_expr",
+                self.mapping.file_url_expr.as_deref(),
+            ),
+            (
+                "mapping.file_name_expr",
+                self.mapping.file_name_expr.as_deref(),
+            ),
+        ] {
+            validate_optional_json_expr(field, expr)?;
+        }
+        if let Some(ref pag) = self.pagination {
+            validate_optional_json_expr("pagination.next_expr", pag.next_expr.as_deref())?;
+            validate_optional_json_expr("pagination.total_expr", pag.total_expr.as_deref())?;
+        }
+
+        if let Some(ref sb) = self.scoreboard {
+            for (field, expr) in [
+                ("scoreboard.root_expr", sb.root_expr.as_deref()),
+                ("scoreboard.rank_expr", sb.rank_expr.as_deref()),
+                ("scoreboard.team_expr", sb.team_expr.as_deref()),
+                ("scoreboard.score_expr", sb.score_expr.as_deref()),
+                ("scoreboard.solves_expr", sb.solves_expr.as_deref()),
+                ("scoreboard.team_id_expr", sb.team_id_expr.as_deref()),
+            ] {
+                validate_optional_json_expr(field, expr)?;
+            }
+        }
+        if let Some(ref rules) = self.rules {
+            validate_optional_json_expr("rules.expr", rules.expr.as_deref())?;
+        }
+        if let Some(ref et) = self.event_times {
+            validate_optional_json_expr("event_times.start_expr", et.start_expr.as_deref())?;
+            validate_optional_json_expr("event_times.end_expr", et.end_expr.as_deref())?;
+        }
+        if let Some(ref c) = self.container {
+            for (field, expr) in [
+                ("container.endpoint_expr", c.endpoint_expr.as_deref()),
+                ("container.endpoint_host_expr", c.endpoint_host_expr.as_deref()),
+                ("container.endpoint_port_expr", c.endpoint_port_expr.as_deref()),
+                ("container.expires_at_expr", c.expires_at_expr.as_deref()),
+                (
+                    "container.remaining_secs_expr",
+                    c.remaining_secs_expr.as_deref(),
+                ),
+                ("container.status_expr", c.status_expr.as_deref()),
+            ] {
+                validate_optional_json_expr(field, expr)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn container_policy(&self) -> ContainerPolicy {
@@ -374,9 +599,24 @@ impl DeclarativeSpec {
             let host = base_url.host_str().unwrap_or("").to_ascii_lowercase();
             if let (Some(needle), Some(api_base)) =
                 (&routing.host_contains, &routing.api_base_url)
-                && host.contains(&needle.to_ascii_lowercase())
             {
-                return Url::parse(api_base).map_err(CtfError::from);
+                let trimmed = needle.trim();
+                if trimmed.len() >= 3
+                    && !trimmed.chars().all(|c| c == '.')
+                    && host.contains(&trimmed.to_ascii_lowercase())
+                {
+                    let parsed = Url::parse(api_base).map_err(CtfError::from)?;
+                    let target_host = parsed.host_str().unwrap_or("");
+                    if !is_same_host_or_site(&host, target_host) {
+                        return Err(CtfError::validation(
+                            "api_routing.api_base_url",
+                            format!(
+                                "cross-site api_base_url host '{target_host}' does not share registrable domain with '{host}'"
+                            ),
+                        ));
+                    }
+                    return Ok(parsed);
+                }
             }
             if routing.scoreboard_prefix_to_api_dash
                 && let Some(rest) = host.strip_prefix("scoreboard.")
@@ -394,9 +634,24 @@ impl DeclarativeSpec {
             let host = base_url.host_str().unwrap_or("").to_ascii_lowercase();
             if let (Some(needle), Some(mgr_base)) =
                 (&routing.host_contains, &routing.manager_base_url)
-                && host.contains(&needle.to_ascii_lowercase())
             {
-                return Url::parse(mgr_base).map_err(CtfError::from);
+                let trimmed = needle.trim();
+                if trimmed.len() >= 3
+                    && !trimmed.chars().all(|c| c == '.')
+                    && host.contains(&trimmed.to_ascii_lowercase())
+                {
+                    let parsed = Url::parse(mgr_base).map_err(CtfError::from)?;
+                    let target_host = parsed.host_str().unwrap_or("");
+                    if !is_same_host_or_site(&host, target_host) {
+                        return Err(CtfError::validation(
+                            "api_routing.manager_base_url",
+                            format!(
+                                "cross-site manager_base_url host '{target_host}' does not share registrable domain with '{host}'"
+                            ),
+                        ));
+                    }
+                    return Ok(parsed);
+                }
             }
         }
         self.resolve_api_base(base_url)
@@ -423,29 +678,47 @@ pub fn load_specs_registry(
     global_dir: Option<&Path>,
     workspace_dir: Option<&Path>,
 ) -> CtfResult<ExtensionRegistry<DeclarativeSpec>> {
+    let (registry, _issues) = load_specs_registry_with_issues(global_dir, workspace_dir)?;
+    Ok(registry)
+}
+
+pub fn load_specs_registry_with_issues(
+    global_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> CtfResult<(ExtensionRegistry<DeclarativeSpec>, Vec<SpecLoadIssue>)> {
     let mut registry = ExtensionRegistry::new();
+    let mut issues = Vec::new();
     for spec in load_builtin_specs()? {
         let key = ExtensionKey::new(&spec.key)?;
         registry.register_builtin(key, spec, false)?;
     }
     if let Some(dir) = global_dir {
-        load_specs_from_dir(dir, ExtensionLayer::Global, &mut registry)?;
+        load_specs_from_dir(dir, ExtensionLayer::Global, &mut registry, &mut issues);
     }
     if let Some(dir) = workspace_dir {
-        load_specs_from_dir(dir, ExtensionLayer::Workspace, &mut registry)?;
+        load_specs_from_dir(dir, ExtensionLayer::Workspace, &mut registry, &mut issues);
     }
-    Ok(registry)
+    Ok((registry, issues))
 }
 
 fn load_specs_from_dir(
     dir: &Path,
     layer: ExtensionLayer,
     registry: &mut ExtensionRegistry<DeclarativeSpec>,
-) -> CtfResult<()> {
+    issues: &mut Vec<SpecLoadIssue>,
+) {
     if !dir.exists() || !dir.is_dir() {
-        return Ok(());
+        return;
     }
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)?
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        issues.push(SpecLoadIssue {
+            path: dir.display().to_string(),
+            layer,
+            message: String::from("unable to read platform spec directory"),
+        });
+        return;
+    };
+    let mut paths: Vec<std::path::PathBuf> = read_dir
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| {
@@ -458,11 +731,46 @@ fn load_specs_from_dir(
     paths.sort();
 
     for path in paths {
-        let content = std::fs::read_to_string(&path)
-            .map_err(|e| CtfError::io(format!("reading platform spec {}", path.display()), e))?;
-        let spec = DeclarativeSpec::from_toml_str(&content)?;
-        let key = ExtensionKey::new(&spec.key)?;
-        let _ = registry.register(key, layer, Some(path.display().to_string()), spec)?;
+        let path_str = path.display().to_string();
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(e) => {
+                issues.push(SpecLoadIssue {
+                    path: path_str,
+                    layer,
+                    message: format!("failed reading platform spec: {e}"),
+                });
+                continue;
+            }
+        };
+        let spec = match DeclarativeSpec::from_toml_str(&content) {
+            Ok(s) => s,
+            Err(e) => {
+                issues.push(SpecLoadIssue {
+                    path: path_str,
+                    layer,
+                    message: format!("invalid platform spec: {e}"),
+                });
+                continue;
+            }
+        };
+        let key = match ExtensionKey::new(&spec.key) {
+            Ok(k) => k,
+            Err(e) => {
+                issues.push(SpecLoadIssue {
+                    path: path_str,
+                    layer,
+                    message: format!("invalid platform key: {e}"),
+                });
+                continue;
+            }
+        };
+        if let Err(e) = registry.register(key, layer, Some(path_str.clone()), spec) {
+            issues.push(SpecLoadIssue {
+                path: path_str,
+                layer,
+                message: format!("failed registering platform spec: {e}"),
+            });
+        }
     }
-    Ok(())
 }

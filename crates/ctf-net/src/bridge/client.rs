@@ -8,6 +8,8 @@ use super::{
     MAX_BRIDGE_RESPONSE_BYTES, MAX_FRAME_PAYLOAD, MAX_HANDSHAKE_PAYLOAD, UDS_IO_BUF_BYTES,
 };
 use crate::client::{CtfHttpClient, HttpResponse, MutationBody, MutationRequest, SafeRequest};
+use crate::cookies::same_site_registrable_domain;
+use crate::origin::{IpClass, OriginKey, SsrfPolicy, classify_ip, validate_url_ip_literal};
 use crate::waf::classify_waf;
 use bytes::{Bytes, BytesMut};
 use ctf_core::config::default_config_dir;
@@ -17,43 +19,91 @@ use http::header::{HeaderName, HeaderValue};
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
-use url::Url;
+use url::{Host, Url};
 
 const MAX_BRIDGE_TOKEN_BYTES: u64 = 4_096;
 const BRIDGE_WAF_INSPECT_PREFIX_BYTES: usize = 65_536;
 const DEFAULT_BRIDGE_HTTP_TIMEOUT_MS: u64 = 30_000;
+const BRIDGE_DNS_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-fn is_loopback_or_private_host(url: &Url) -> bool {
-    let Some(raw_host) = url.host_str() else {
+fn is_forbidden_bridge_hostname(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if clean.is_empty() {
         return true;
+    }
+    let low = clean.to_ascii_lowercase();
+    low == "localhost"
+        || low.ends_with(".localhost")
+        || low.ends_with(".local")
+        || low.ends_with(".localdomain")
+        || low.ends_with(".internal")
+        || low == "metadata.google.internal"
+        || low == "metadata.goog"
+        || low == "instance-data"
+}
+
+pub fn is_bridge_url_statically_allowed(
+    http_client: Option<&CtfHttpClient>,
+    url: &Url,
+) -> bool {
+    let Ok(target_origin) = OriginKey::from_url(url) else {
+        return false;
     };
-    let trimmed = raw_host.trim().trim_start_matches('[').trim_end_matches(']');
-    if trimmed.is_empty()
-        || trimmed.eq_ignore_ascii_case("localhost")
-        || trimmed.ends_with(".localhost")
-        || trimmed.ends_with(".local")
+    if is_forbidden_bridge_hostname(&target_origin.host) {
+        return false;
+    }
+    if validate_url_ip_literal(url, SsrfPolicy::StrictPublicOnly).is_err() {
+        return false;
+    }
+    if let Some(cli) = http_client
+        && let Some(cred) = cli.credential_origin()
     {
-        return true;
+        if cred.is_downgrade_to(&target_origin) {
+            return false;
+        }
+        let allowed = target_origin == cred
+            || cli.trusted_credential_origins().contains(&target_origin)
+            || same_site_registrable_domain(&cred.host, &target_origin.host);
+        if !allowed {
+            return false;
+        }
     }
-    if let Ok(ip) = trimmed.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
+    true
+}
+
+async fn is_bridge_target_allowed(http_client: Option<&CtfHttpClient>, url: &Url) -> bool {
+    if !is_bridge_url_statically_allowed(http_client, url) {
+        return false;
+    }
+    if matches!(url.host(), Some(Host::Domain(_)))
+        && let Ok(origin) = OriginKey::from_url(url)
+        && let Ok(Ok(addrs)) = tokio::time::timeout(
+            BRIDGE_DNS_CHECK_TIMEOUT,
+            tokio::net::lookup_host((origin.host.as_str(), origin.port)),
+        )
+        .await
+    {
+        let mut saw_any = false;
+        for addr in addrs {
+            saw_any = true;
+            if classify_ip(addr.ip()) != IpClass::Public {
+                return false;
             }
-            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-        };
+        }
+        if !saw_any {
+            return false;
+        }
     }
-    false
+    true
 }
 
 fn read_bridge_token_file(path: &Path) -> Option<String> {
@@ -518,14 +568,15 @@ impl BridgeClient {
         Ok(Some(bridge_response_to_http(url, resp)))
     }
 
-    pub async fn send_http_via_bridge(
+    async fn send_http_via_bridge_scoped(
+        http_client: Option<&CtfHttpClient>,
         method: &str,
         url: &Url,
         headers: Vec<(String, String)>,
         body: Option<Vec<u8>>,
         timeout_ms: u64,
     ) -> CtfResult<Option<HttpResponse>> {
-        if is_loopback_or_private_host(url) {
+        if !is_bridge_target_allowed(http_client, url).await {
             return Ok(None);
         }
         let Some(mut client) = Self::connect_default().await? else {
@@ -550,6 +601,16 @@ impl BridgeClient {
         Ok(Some(bridge_response_to_http(url, resp)))
     }
 
+    pub async fn send_http_via_bridge(
+        method: &str,
+        url: &Url,
+        headers: Vec<(String, String)>,
+        body: Option<Vec<u8>>,
+        timeout_ms: u64,
+    ) -> CtfResult<Option<HttpResponse>> {
+        Self::send_http_via_bridge_scoped(None, method, url, headers, body, timeout_ms).await
+    }
+
     pub async fn send_safe_with_fallback(
         http_client: &CtfHttpClient,
         req: SafeRequest,
@@ -565,7 +626,8 @@ impl BridgeClient {
             .unwrap_or(DEFAULT_BRIDGE_HTTP_TIMEOUT_MS);
 
         if prefer_bridge.load(Ordering::Relaxed)
-            && let Ok(Some(resp)) = Self::send_http_via_bridge(
+            && let Ok(Some(resp)) = Self::send_http_via_bridge_scoped(
+                Some(http_client),
                 &method_str,
                 &url,
                 bridge_headers.clone(),
@@ -582,7 +644,8 @@ impl BridgeClient {
                 let should_retry = resp.waf.is_blocking()
                     || (retry_on_auth && matches!(resp.status, 401 | 403));
                 if should_retry
-                    && let Ok(Some(bridge_resp)) = Self::send_http_via_bridge(
+                    && let Ok(Some(bridge_resp)) = Self::send_http_via_bridge_scoped(
+                        Some(http_client),
                         &method_str,
                         &url,
                         bridge_headers,
@@ -599,7 +662,8 @@ impl BridgeClient {
                 Ok(resp)
             }
             Err(err @ CtfError::WafBlocked { .. }) => {
-                if let Ok(Some(bridge_resp)) = Self::send_http_via_bridge(
+                if let Ok(Some(bridge_resp)) = Self::send_http_via_bridge_scoped(
+                    Some(http_client),
                     &method_str,
                     &url,
                     bridge_headers,
@@ -635,7 +699,8 @@ impl BridgeClient {
             .unwrap_or(DEFAULT_BRIDGE_HTTP_TIMEOUT_MS);
 
         if prefer_bridge.load(Ordering::Relaxed)
-            && let Ok(Some(resp)) = Self::send_http_via_bridge(
+            && let Ok(Some(resp)) = Self::send_http_via_bridge_scoped(
+                Some(http_client),
                 &method_str,
                 &url,
                 bridge_headers.clone(),
@@ -652,7 +717,8 @@ impl BridgeClient {
                 let should_retry = resp.waf.is_blocking()
                     || (retry_on_auth && matches!(resp.status, 401 | 403));
                 if should_retry
-                    && let Ok(Some(bridge_resp)) = Self::send_http_via_bridge(
+                    && let Ok(Some(bridge_resp)) = Self::send_http_via_bridge_scoped(
+                        Some(http_client),
                         &method_str,
                         &url,
                         bridge_headers,
@@ -669,7 +735,8 @@ impl BridgeClient {
                 Ok(resp)
             }
             Err(err @ CtfError::WafBlocked { .. }) => {
-                if let Ok(Some(bridge_resp)) = Self::send_http_via_bridge(
+                if let Ok(Some(bridge_resp)) = Self::send_http_via_bridge_scoped(
+                    Some(http_client),
                     &method_str,
                     &url,
                     bridge_headers,

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -7,9 +8,11 @@ use ctf_core::models::{
     Challenge, ChallengeId, Confidence, ContainerInfo, ContainerStatus, EventWindow, PlatformInfo,
     ScoreboardEntry, SolveAttribution, SolveState, SubmitResult,
 };
+use ctf_net::bridge::BridgeClient;
 use ctf_net::client::{
     CtfHttpClient, HttpResponse, MutationBody, MutationMethod, MutationRequest, SafeRequest,
 };
+use ctf_net::cookies::same_site_registrable_domain;
 use ctf_net::origin::{OriginKey, validate_url_ip_literal};
 use futures_util::stream::{self, StreamExt};
 use http::HeaderMap;
@@ -60,12 +63,51 @@ pub(super) fn normalize_drf_next_url(
     }
 }
 
+fn is_allowed_trusted_routing_origin(
+    base_origin: &OriginKey,
+    target_origin: &OriginKey,
+    routing: Option<&super::spec::ApiRoutingSpec>,
+) -> bool {
+    if target_origin == base_origin || base_origin.is_downgrade_to(target_origin) {
+        return false;
+    }
+    if base_origin.host.eq_ignore_ascii_case(&target_origin.host)
+        || same_site_registrable_domain(&base_origin.host, &target_origin.host)
+    {
+        return true;
+    }
+    if let Some(cfg) = routing
+        && cfg.scoreboard_prefix_to_api_dash
+        && let Some(rest) = base_origin.host.strip_prefix("scoreboard.")
+    {
+        return target_origin.host.eq_ignore_ascii_case(&format!("api-{rest}"));
+    }
+    false
+}
+
+fn resolve_same_origin_endpoint(base: &Url, path: &str) -> CtfResult<Url> {
+    let resolved = resolve_platform_url(base, path)?;
+    let base_origin = OriginKey::from_url(base)?;
+    let resolved_origin = OriginKey::from_url(&resolved)?;
+    if resolved_origin != base_origin {
+        return Err(CtfError::validation(
+            "endpoint",
+            format!(
+                "declarative endpoint '{path}' resolved cross-origin to '{}'",
+                resolved_origin.host
+            ),
+        ));
+    }
+    Ok(resolved)
+}
+
 pub struct DeclarativeAdapter {
     spec: DeclarativeSpec,
     base_url: Url,
     api_base_url: Url,
     manager_base_url: Url,
     client: Arc<CtfHttpClient>,
+    prefer_bridge: AtomicBool,
     info: RwLock<PlatformInfo>,
     attribution_cache: AttributionCache,
 }
@@ -77,6 +119,7 @@ impl DeclarativeAdapter {
         client: Arc<CtfHttpClient>,
         confidence: Confidence,
     ) -> CtfResult<Self> {
+        spec.validate()?;
         let base_origin = OriginKey::from_url(&base_url)?;
         let api_base_url = spec.resolve_api_base(&base_url)?;
         let manager_base_url = spec.resolve_manager_base(&base_url)?;
@@ -87,10 +130,14 @@ impl DeclarativeAdapter {
         let _ = validate_url_ip_literal(&api_base_url, ssrf_policy)?;
         let _ = validate_url_ip_literal(&manager_base_url, ssrf_policy)?;
 
-        if api_origin != base_origin && !base_origin.is_downgrade_to(&api_origin) {
+        if is_allowed_trusted_routing_origin(&base_origin, &api_origin, spec.api_routing.as_ref()) {
             client.add_trusted_credential_origin(api_origin);
         }
-        if manager_origin != base_origin && !base_origin.is_downgrade_to(&manager_origin) {
+        if is_allowed_trusted_routing_origin(
+            &base_origin,
+            &manager_origin,
+            spec.api_routing.as_ref(),
+        ) {
             client.add_trusted_credential_origin(manager_origin);
         }
 
@@ -107,9 +154,23 @@ impl DeclarativeAdapter {
             api_base_url,
             manager_base_url,
             client,
+            prefer_bridge: AtomicBool::new(false),
             info: RwLock::new(info),
             attribution_cache: AttributionCache::with_default_ttl(),
         })
+    }
+
+    pub fn set_prefer_bridge(&self, prefer: bool) {
+        self.prefer_bridge.store(prefer, Ordering::Relaxed);
+    }
+
+    async fn send_safe_bridged(&self, req: SafeRequest) -> CtfResult<HttpResponse> {
+        BridgeClient::send_safe_with_fallback(&self.client, req, &self.prefer_bridge, false).await
+    }
+
+    async fn send_mutation_bridged(&self, req: MutationRequest) -> CtfResult<HttpResponse> {
+        BridgeClient::send_mutation_with_fallback(&self.client, req, &self.prefer_bridge, false)
+            .await
     }
 
     pub fn spec(&self) -> &DeclarativeSpec {
@@ -184,8 +245,7 @@ impl DeclarativeAdapter {
     async fn refresh_csrf_cookie(&self) -> CtfResult<()> {
         let headers = self.build_headers(&self.base_url, false);
         let _ = self
-            .client
-            .send_safe(
+            .send_safe_bridged(
                 SafeRequest::get(self.base_url.clone())
                     .with_headers(headers)
                     .with_timeout(Duration::from_secs(15))
@@ -210,10 +270,10 @@ impl DeclarativeAdapter {
             req
         };
 
-        let resp = self.client.send_mutation(build_req(body.clone())).await?;
+        let resp = self.send_mutation_bridged(build_req(body.clone())).await?;
         if self.should_refresh_csrf(&resp) {
             let _ = self.refresh_csrf_cookie().await;
-            return self.client.send_mutation(build_req(body)).await;
+            return self.send_mutation_bridged(build_req(body)).await;
         }
         Ok(resp)
     }
@@ -229,11 +289,24 @@ impl DeclarativeAdapter {
         }
     }
 
-    fn expand_endpoint_template(template: &str, challenge_id: &ChallengeId) -> String {
-        let encoded = percent_encode_segment(challenge_id.as_str());
-        template
+    fn expand_endpoint_template(template: &str, challenge_id: &ChallengeId) -> CtfResult<String> {
+        let raw_id = challenge_id.as_str();
+        if raw_id.is_empty()
+            || raw_id == "."
+            || raw_id == ".."
+            || raw_id.contains('/')
+            || raw_id.contains('\\')
+            || raw_id.contains('\0')
+        {
+            return Err(CtfError::validation(
+                "challenge_id",
+                format!("unsafe challenge_id for URL path segment: '{raw_id}'"),
+            ));
+        }
+        let encoded = percent_encode_segment(raw_id);
+        Ok(template
             .replace("{id}", &encoded)
-            .replace("{challenge_id}", &encoded)
+            .replace("{challenge_id}", &encoded))
     }
 
     fn parse_mutation_method(raw: &str) -> MutationMethod {
@@ -370,11 +443,10 @@ impl DeclarativeAdapter {
 
         let pagination = self.spec.pagination.clone().unwrap_or_default();
         if pagination.kind == PaginationKind::None {
-            let url = resolve_platform_url(&self.api_base_url, ep)?;
+            let url = resolve_same_origin_endpoint(&self.api_base_url, ep)?;
             let headers = self.build_headers(&url, false);
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(url)
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(20)),
@@ -423,7 +495,7 @@ impl DeclarativeAdapter {
 
         let mut page_num: usize = 1;
         let mut next_url = {
-            let mut u = resolve_platform_url(&self.api_base_url, ep)?;
+            let mut u = resolve_same_origin_endpoint(&self.api_base_url, ep)?;
             {
                 let mut qp = u.query_pairs_mut();
                 match pagination.kind {
@@ -450,8 +522,7 @@ impl DeclarativeAdapter {
         while paginator.can_fetch_next(next_url.as_str()) {
             let headers = self.build_headers(&next_url, false);
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(next_url.clone())
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(20)),
@@ -556,11 +627,10 @@ impl CtfPlatform for DeclarativeAdapter {
                 self.spec.endpoints.challenges.as_deref(),
             ];
             for ep in candidates.into_iter().flatten() {
-                let url = resolve_platform_url(&self.api_base_url, ep)?;
+                let url = resolve_same_origin_endpoint(&self.api_base_url, ep)?;
                 let headers = self.build_headers(&url, false);
                 let resp = self
-                    .client
-                    .send_safe(
+                    .send_safe_bridged(
                         SafeRequest::get(url)
                             .with_headers(headers)
                             .with_timeout(Duration::from_secs(15)),
@@ -606,37 +676,35 @@ impl CtfPlatform for DeclarativeAdapter {
                         let pkey = platform_key.clone();
                         let cid_opt = id_expr.eval_str(&item);
                         async move {
-                            let detail_val = if let Some(cid) = cid_opt {
-                                let path =
-                                    Self::expand_endpoint_template(&tmpl, &ChallengeId::from(cid));
-                                if let Ok(url) = resolve_platform_url(&base, &path) {
-                                    let mut hdrs = HeaderMap::new();
-                                    for (k, v) in &def_hdrs {
-                                        if let (Ok(hn), Ok(hv)) = (
-                                            HeaderName::from_bytes(k.as_bytes()),
-                                            HeaderValue::from_str(v),
-                                        ) {
-                                            hdrs.insert(hn, hv);
-                                        }
+                            let detail_val = if let Some(cid) = cid_opt
+                                && let Ok(path) =
+                                    Self::expand_endpoint_template(&tmpl, &ChallengeId::from(cid))
+                                && let Ok(url) = resolve_same_origin_endpoint(&base, &path)
+                            {
+                                let mut hdrs = HeaderMap::new();
+                                for (k, v) in &def_hdrs {
+                                    if let (Ok(hn), Ok(hv)) = (
+                                        HeaderName::from_bytes(k.as_bytes()),
+                                        HeaderValue::from_str(v),
+                                    ) {
+                                        hdrs.insert(hn, hv);
                                     }
-                                    let resp_opt = fetch_detail_with_gate(
-                                        &cli,
-                                        &gate,
-                                        &pkey,
-                                        url,
-                                        hdrs,
-                                        Duration::from_secs(15),
-                                    )
-                                    .await?;
-                                    resp_opt.and_then(|resp| {
-                                        resp.json::<Value>().ok().and_then(|v| match &root_e {
-                                            Some(e) => e.eval(&v).or(Some(v)),
-                                            None => Some(v),
-                                        })
-                                    })
-                                } else {
-                                    None
                                 }
+                                let resp_opt = fetch_detail_with_gate(
+                                    &cli,
+                                    &gate,
+                                    &pkey,
+                                    url,
+                                    hdrs,
+                                    Duration::from_secs(15),
+                                )
+                                .await?;
+                                resp_opt.and_then(|resp| {
+                                    resp.json::<Value>().ok().and_then(|v| match &root_e {
+                                        Some(e) => e.eval(&v).or(Some(v)),
+                                        None => Some(v),
+                                    })
+                                })
                             } else {
                                 None
                             };
@@ -683,12 +751,11 @@ impl CtfPlatform for DeclarativeAdapter {
                     .find(|c| &c.id == challenge_id)
                     .ok_or_else(|| CtfError::not_found("challenge", challenge_id.as_str()));
             };
-            let path = Self::expand_endpoint_template(tmpl, challenge_id);
-            let url = resolve_platform_url(&self.api_base_url, &path)?;
+            let path = Self::expand_endpoint_template(tmpl, challenge_id)?;
+            let url = resolve_same_origin_endpoint(&self.api_base_url, &path)?;
             let headers = self.build_headers(&url, false);
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(url)
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(15)),
@@ -733,8 +800,8 @@ impl CtfPlatform for DeclarativeAdapter {
                     "submit endpoint is not configured for this platform",
                 ));
             };
-            let path = Self::expand_endpoint_template(ep_tmpl, challenge_id);
-            let url = resolve_platform_url(&self.api_base_url, &path)?;
+            let path = Self::expand_endpoint_template(ep_tmpl, challenge_id)?;
+            let url = resolve_same_origin_endpoint(&self.api_base_url, &path)?;
             let method = Self::parse_mutation_method(&self.spec.submit.method);
 
             let trimmed_flag = flag.trim();
@@ -798,7 +865,7 @@ impl CtfPlatform for DeclarativeAdapter {
             } else {
                 &self.api_base_url
             };
-            let url = resolve_platform_url(base, ep)?;
+            let url = resolve_same_origin_endpoint(base, ep)?;
             let mut headers = self.build_headers(&url, false);
             if let Some(etag) = if_none_match
                 && let Ok(hv) = HeaderValue::from_str(etag)
@@ -806,8 +873,7 @@ impl CtfPlatform for DeclarativeAdapter {
                 headers.insert(IF_NONE_MATCH, hv);
             }
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(url)
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(15)),
@@ -936,11 +1002,10 @@ impl CtfPlatform for DeclarativeAdapter {
             } else {
                 &self.api_base_url
             };
-            let url = resolve_platform_url(base, ep)?;
+            let url = resolve_same_origin_endpoint(base, ep)?;
             let headers = self.build_headers(&url, false);
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(url)
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(10)),
@@ -969,11 +1034,10 @@ impl CtfPlatform for DeclarativeAdapter {
             else {
                 return Ok(None);
             };
-            let url = resolve_platform_url(&self.api_base_url, ep)?;
+            let url = resolve_same_origin_endpoint(&self.api_base_url, ep)?;
             let headers = self.build_headers(&url, false);
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(url)
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(10)),
@@ -1051,8 +1115,8 @@ impl CtfPlatform for DeclarativeAdapter {
                     "container start is not supported",
                 ));
             };
-            let path = Self::expand_endpoint_template(ep, challenge_id);
-            let url = resolve_platform_url(&self.manager_base_url, &path)?;
+            let path = Self::expand_endpoint_template(ep, challenge_id)?;
+            let url = resolve_same_origin_endpoint(&self.manager_base_url, &path)?;
             let method = self
                 .spec
                 .container
@@ -1118,8 +1182,8 @@ impl CtfPlatform for DeclarativeAdapter {
                     "container stop is not supported",
                 ));
             };
-            let path = Self::expand_endpoint_template(ep, challenge_id);
-            let url = resolve_platform_url(&self.manager_base_url, &path)?;
+            let path = Self::expand_endpoint_template(ep, challenge_id)?;
+            let url = resolve_same_origin_endpoint(&self.manager_base_url, &path)?;
             let method = self
                 .spec
                 .container
@@ -1170,8 +1234,8 @@ impl CtfPlatform for DeclarativeAdapter {
                     "container extend is not supported",
                 ));
             };
-            let path = Self::expand_endpoint_template(ep, challenge_id);
-            let url = resolve_platform_url(&self.manager_base_url, &path)?;
+            let path = Self::expand_endpoint_template(ep, challenge_id)?;
+            let url = resolve_same_origin_endpoint(&self.manager_base_url, &path)?;
             let method = self
                 .spec
                 .container
@@ -1228,12 +1292,11 @@ impl CtfPlatform for DeclarativeAdapter {
                     renew_count: 0,
                 });
             };
-            let path = Self::expand_endpoint_template(ep, challenge_id);
-            let url = resolve_platform_url(&self.manager_base_url, &path)?;
+            let path = Self::expand_endpoint_template(ep, challenge_id)?;
+            let url = resolve_same_origin_endpoint(&self.manager_base_url, &path)?;
             let headers = self.build_headers(&url, false);
             let resp = self
-                .client
-                .send_safe(
+                .send_safe_bridged(
                     SafeRequest::get(url)
                         .with_headers(headers)
                         .with_timeout(Duration::from_secs(15)),

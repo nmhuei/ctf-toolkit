@@ -1175,3 +1175,55 @@ async fn send_http_via_uds_returns_http_response_with_waf_classification_and_ski
     assert!(!sock_path.exists());
     Ok(())
 }
+
+#[test]
+fn bridge_target_guard_blocks_ipv6_imds_private_ips_and_foreign_origins()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::client::is_bridge_url_statically_allowed;
+    use crate::client::{ClientConfig, CtfHttpClient};
+
+    let blocked_urls = [
+        "http://127.0.0.1:8080/api",
+        "http://[::1]:8080/api",
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://[fd00:ec2::254]/latest/meta-data/",
+        "http://[fe80::1]/",
+        "http://100.100.100.200/latest/meta-data/",
+        "http://168.63.129.16/metadata/instance",
+        "http://192.0.0.192/opc/v2/instance/",
+        "http://100.64.0.1/status",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://localhost/admin",
+        "http://foo.local/api",
+    ];
+    for raw in blocked_urls {
+        let u = url::Url::parse(raw)?;
+        assert!(
+            !is_bridge_url_statically_allowed(None, &u),
+            "expected bridge SSRF guard to block {raw}"
+        );
+    }
+
+    let ctf_base = url::Url::parse("https://ctf.bi0s.in/")?;
+    let http_client = CtfHttpClient::new(ClientConfig {
+        base_url: Some(ctf_base.clone()),
+        ..ClientConfig::default()
+    })?;
+    assert!(is_bridge_url_statically_allowed(
+        Some(&http_client),
+        &url::Url::parse("https://ctf.bi0s.in/api/graphql/")?
+    ));
+    assert!(is_bridge_url_statically_allowed(
+        Some(&http_client),
+        &url::Url::parse("https://api.bi0s.in/v1/challenges")?
+    ));
+    assert!(!is_bridge_url_statically_allowed(
+        Some(&http_client),
+        &url::Url::parse("http://ctf.bi0s.in/api/graphql/")?
+    ));
+    assert!(!is_bridge_url_statically_allowed(
+        Some(&http_client),
+        &url::Url::parse("https://github.com/settings/tokens")?
+    ));
+    Ok(())
+}

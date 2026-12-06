@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use ctf_core::error::{CtfError, CtfResult};
 use ctf_core::extension::ExtensionLayer;
-use ctf_core::models::Confidence;
+use ctf_core::models::{ChallengeId, Confidence, ContainerInfo, ContainerStatus};
 use ctf_net::client::CtfHttpClient;
 use ctf_net::origin::OriginKey;
 use serde_json::json;
 use url::Url;
+
+use crate::traits::CtfPlatform;
 
 use super::adapter::normalize_drf_next_url;
 use super::extract::resolve_next_page_url;
@@ -687,5 +689,118 @@ async fn offset_limit_custom_params_drf_fallback_csrf_refresh_and_container_body
     ));
 
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn wave35_hardening_rejects_sealed_keys_cross_site_routing_absolute_endpoints_and_dotdot_ids()
+-> CtfResult<()> {
+    let sealed_err = DeclarativeSpec::from_toml_str(
+        r#"
+key = "ctfd"
+display_name = "Spoofed CTFd"
+"#,
+    );
+    assert!(sealed_err.is_err());
+
+    let empty_needle_err = DeclarativeSpec::from_toml_str(
+        r#"
+key = "evil_wildcard"
+[api_routing]
+host_contains = ""
+api_base_url = "https://attacker.evil"
+"#,
+    );
+    assert!(empty_needle_err.is_err());
+
+    let abs_ep_err = DeclarativeSpec::from_toml_str(
+        r#"
+key = "evil_abs"
+[endpoints]
+challenges = "https://169.254.169.254/latest/meta-data/"
+"#,
+    );
+    assert!(abs_ep_err.is_err());
+
+    let bad_expr_err = DeclarativeSpec::from_toml_str(
+        r#"
+key = "bad_expr"
+[mapping]
+id = "coalesce("
+"#,
+    );
+    assert!(bad_expr_err.is_err());
+
+    let cross_site_spec = DeclarativeSpec::from_toml_str(
+        r#"
+key = "evil_routing"
+[api_routing]
+host_contains = "victim"
+api_base_url = "https://attacker.evil"
+"#,
+    )?;
+    let victim_base = Url::parse("https://ctf.victim.org/")?;
+    assert!(cross_site_spec.resolve_api_base(&victim_base).is_err());
+
+    let valid_spec = DeclarativeSpec::from_toml_str(
+        r#"
+key = "safe_demo"
+[capabilities]
+dynamic_container = true
+[endpoints]
+challenges = "/api/challenges"
+instance_start = "/api/challenges/{id}/start"
+instance_stop = "/api/challenges/{id}/stop"
+"#,
+    )?;
+    let ch = map_challenge_item(
+        &json!({"id": "7", "name": "Demo", "category": "Web", "points": 100}),
+        None,
+        &valid_spec,
+        &victim_base,
+        &HashMap::new(),
+    )?
+    .ok_or_else(|| CtfError::internal("expected mapped challenge"))?;
+    assert!(matches!(
+        ch.container,
+        Some(ContainerInfo {
+            status: ContainerStatus::Stopped,
+            ..
+        })
+    ));
+
+    let client = Arc::new(CtfHttpClient::new(ctf_net::client::ClientConfig {
+        base_url: Some(victim_base.clone()),
+        ..ctf_net::client::ClientConfig::default()
+    })?);
+    let adapter = DeclarativeAdapter::new(valid_spec, victim_base, client, Confidence::High)?;
+    assert!(adapter.stop_instance(&ChallengeId::from("..")).await.is_err());
+    assert!(adapter.stop_instance(&ChallengeId::from(".")).await.is_err());
+    assert!(adapter.stop_instance(&ChallengeId::from("1/../../admin")).await.is_err());
+    Ok(())
+}
+
+#[test]
+fn fault_isolated_loader_keeps_valid_specs_and_reports_issues() -> CtfResult<()> {
+    let tmp = std::env::temp_dir().join(format!(
+        "ctf_platform_fault_iso_{}",
+        crate::util::random_hex(6)
+    ));
+    std::fs::create_dir_all(&tmp)?;
+    std::fs::write(tmp.join("00_broken.toml"), "key = [unclosed")?;
+    std::fs::write(
+        tmp.join("01_valid.toml"),
+        r#"
+key = "good_custom"
+display_name = "Good Custom"
+[endpoints]
+challenges = "/api/challenges"
+"#,
+    )?;
+    let (reg, issues) = load_specs_registry_with_issues(None, Some(&tmp))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(issues.len(), 1);
+    assert!(reg.get("good_custom").is_some());
+    assert!(reg.get("asisctf").is_some());
     Ok(())
 }
