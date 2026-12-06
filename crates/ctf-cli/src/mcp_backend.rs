@@ -1626,6 +1626,7 @@ impl McpBackend for WorkspaceMcpBackend {
                 ChallengeBotState::Planning { .. }
                 | ChallengeBotState::SpeculativeRunning { .. }
                 | ChallengeBotState::Verifying { .. }
+                | ChallengeBotState::Auditing { .. }
                 | ChallengeBotState::Distilling { .. }
                 | ChallengeBotState::PoisonAndRecover { .. }
                 | ChallengeBotState::ModelSwitch { .. } => {

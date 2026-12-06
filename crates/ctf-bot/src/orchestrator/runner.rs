@@ -65,8 +65,8 @@ use super::scout::{
     has_reusable_slot_scout_report, remove_stale_scout_report, resolve_scout_suggested_pivot,
 };
 use super::types::{
-    BotRunnerBackend, BoxFuture, LiveQuotaSnapshot, ScoutTurnRequest, ScoutTurnResult,
-    SolverTurnRequest, SolverTurnResult,
+    BotRunnerBackend, BoxFuture, FlagAuditOutcome, FlagAuditRequest, LiveQuotaSnapshot,
+    ScoutTurnRequest, ScoutTurnResult, SolverTurnRequest, SolverTurnResult,
 };
 
 #[cfg(target_os = "linux")]
@@ -745,6 +745,7 @@ async fn open_acp_worker_session(
             challenge_dir: Some(args.challenge_dir.clone()),
             extra_env: args.extra_env.clone(),
             containers_conf_override: args.containers_conf_override.clone(),
+            skip_rotation_accounting: false,
         })
         .await;
     match first {
@@ -766,6 +767,7 @@ async fn open_acp_worker_session(
                     challenge_dir: Some(args.challenge_dir),
                     extra_env: args.extra_env,
                     containers_conf_override: args.containers_conf_override,
+                    skip_rotation_accounting: false,
                 })
                 .await;
             Ok(second.map(|session| (session, false)))
@@ -1463,6 +1465,7 @@ impl BotRunnerBackend for AgyBotRunner {
                         challenge_dir: Some(req.challenge_dir.clone()),
                         extra_env: BTreeMap::new(),
                         containers_conf_override: self.containers_conf_override.clone(),
+                        skip_rotation_accounting: false,
                     })
                     .await;
 
@@ -1715,6 +1718,7 @@ impl BotRunnerBackend for AgyBotRunner {
                         challenge_dir: Some(req.challenge_dir.clone()),
                         extra_env: BTreeMap::new(),
                         containers_conf_override: self.containers_conf_override.clone(),
+                        skip_rotation_accounting: false,
                     })
                     .await;
 
@@ -2013,6 +2017,7 @@ impl BotRunnerBackend for AgyBotRunner {
                         challenge_dir: Some(req.challenge_dir.clone()),
                         extra_env: BTreeMap::new(),
                         containers_conf_override: self.containers_conf_override.clone(),
+                        skip_rotation_accounting: false,
                     })
                     .await;
 
@@ -2143,6 +2148,245 @@ impl BotRunnerBackend for AgyBotRunner {
             }
 
             run_task_decomposer_detailed(&self.agy_binary, req, cancel).await
+        })
+    }
+
+    fn run_flag_auditor<'a>(
+        &'a self,
+        req: &'a FlagAuditRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, FlagAuditOutcome> {
+        Box::pin(async move {
+            let started = Instant::now();
+            let timeout_secs = req.timeout_secs.clamp(8, 30);
+            let mut prompt = req.prompt.clone();
+            prompt.push_str(
+                "\n\nRespond with ONLY a single raw JSON object (no markdown fences, no prose) conforming strictly to this JSON schema:\n",
+            );
+            prompt.push_str(&req.json_schema);
+
+            let parse_audit_json = |val: Value, usage: AgyUsage, elapsed_ms: u64| {
+                match serde_json::from_value::<super::flag_audit::FlagAuthenticityAudit>(val) {
+                    Ok(audit) => FlagAuditOutcome::Audited {
+                        audit,
+                        usage,
+                        elapsed_ms,
+                    },
+                    Err(err) => FlagAuditOutcome::Skipped {
+                        reason: format!("flag auditor JSON schema mismatch: {err}"),
+                    },
+                }
+            };
+
+            let ram_under_pressure = sample_host_memory().is_some_and(|s| {
+                let avail_mb = s.available_bytes / (1024 * 1024);
+                let used_pct = s
+                    .total_bytes
+                    .saturating_sub(s.available_bytes)
+                    .saturating_mul(100)
+                    / s.total_bytes.max(1);
+                used_pct >= 72 || avail_mb < 1_536
+            });
+
+            let use_opencode =
+                req.use_opencode || self.should_use_opencode_for_analysis_role(&req.model);
+
+            if !use_opencode
+                && matches!(self.launch_mode, LaunchMode::AcpSharedServer)
+                && let Some(ref pool) = self.acp_pool
+                && !pool.is_fallback_permanently().await
+            {
+                let _ = ensure_dir_mode(&req.slot_dir, MODE_DIR_PRIVATE);
+                if let Some(parent) = req.log_path.parent() {
+                    let _ = ensure_dir_mode(parent, MODE_DIR_PRIVATE);
+                }
+                let open_res = pool
+                    .open_session(AcpSessionSpec {
+                        cwd: req.slot_dir.clone(),
+                        additional_directories: Vec::new(),
+                        model: req.model.clone(),
+                        system_prompt_append: None,
+                        mode_id: None,
+                        resume_session_id: None,
+                        mcp_attachments: Vec::new(),
+                        tool_policy: AcpToolPolicy::NoTools,
+                        stream_log_path: Some(req.log_path.clone()),
+                        flag_regex: req.flag_regex.clone(),
+                        challenge_dir: Some(req.challenge_dir.clone()),
+                        extra_env: BTreeMap::new(),
+                        containers_conf_override: self.containers_conf_override.clone(),
+                        skip_rotation_accounting: true,
+                    })
+                    .await;
+
+                match open_res {
+                    Ok(mut session) => match session.set_model(&req.model).await {
+                        Ok(_) => {
+                            let mut tracker = AgyTurnTracker::new();
+                            let turn_res = session
+                                .run_prompt_turn(
+                                    &prompt,
+                                    &mut tracker,
+                                    StreamCollectContext {
+                                        guard: None,
+                                        shared_tokens: None,
+                                        slot_tokens: None,
+                                        live_last_tool: None,
+                                        stdin_rx: None,
+                                    },
+                                    Some(StreamWatchdogConfig::for_scout(timeout_secs)),
+                                    &cancel,
+                                )
+                                .await;
+                            let _ = session.close().await;
+                            let elapsed_ms =
+                                u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                            let usage = tracker.cumulative_usage();
+                            return match turn_res {
+                                Ok((res_opt, _)) => {
+                                    if tracker.is_filter_error_burst_detected() {
+                                        return FlagAuditOutcome::Skipped {
+                                            reason: String::from(
+                                                "flag auditor aborted on filter error burst",
+                                            ),
+                                        };
+                                    }
+                                    match tracker.final_outcome(None) {
+                                        AgyTurnOutcome::Completed { response, .. } => {
+                                            let json_val = res_opt
+                                                .as_ref()
+                                                .and_then(|r| r.structured_output.clone())
+                                                .or_else(|| extract_json_object_from_text(&response))
+                                                .or_else(|| {
+                                                    extract_json_object_from_text(
+                                                        &tracker.accumulated_deltas,
+                                                    )
+                                                });
+                                            match json_val {
+                                                Some(val) => parse_audit_json(val, usage, elapsed_ms),
+                                                None => FlagAuditOutcome::Skipped {
+                                                    reason: String::from(
+                                                        "acp flag auditor returned non-JSON output",
+                                                    ),
+                                                },
+                                            }
+                                        }
+                                        other => FlagAuditOutcome::Skipped {
+                                            reason: format!(
+                                                "acp flag auditor non-completed outcome: {other:?}"
+                                            ),
+                                        },
+                                    }
+                                }
+                                Err(AcpPoolError::Cancelled(_)) => FlagAuditOutcome::Skipped {
+                                    reason: String::from("acp flag auditor cancelled or timed out"),
+                                },
+                                Err(err) => FlagAuditOutcome::Skipped {
+                                    reason: format!("acp flag auditor error: {err}"),
+                                },
+                            };
+                        }
+                        Err(_) => {
+                            let _ = session.close().await;
+                        }
+                    },
+                    Err(AcpPoolError::Cancelled(_)) => {
+                        return FlagAuditOutcome::Skipped {
+                            reason: String::from("acp flag auditor cancelled before session"),
+                        };
+                    }
+                    Err(_) => {}
+                }
+            }
+
+            if ram_under_pressure {
+                return FlagAuditOutcome::Skipped {
+                    reason: String::from(
+                        "flag auditor skipped under host RAM pressure on non-ACP fallback",
+                    ),
+                };
+            }
+
+            if use_opencode {
+                let _ = ensure_dir_mode(&req.slot_dir, MODE_DIR_PRIVATE);
+                if let Some(parent) = req.log_path.parent() {
+                    let _ = ensure_dir_mode(parent, MODE_DIR_PRIVATE);
+                }
+                load_persisted_opencode_health(&self.workspace_root);
+                let cat = (!req.category.trim().is_empty()).then(|| req.category.clone());
+                let oc_cfg = OpenCodeTurnConfig {
+                    opencode_binary: resolve_opencode_binary(&self.opencode_binary),
+                    agent: String::from(DEFAULT_OPENCODE_AGENT),
+                    model_ladder: self.resolve_opencode_ladder_for_turn(
+                        Some(&req.model),
+                        cat.as_deref(),
+                        req.slot_index,
+                    ),
+                    workdir: req.slot_dir.clone(),
+                    log_path: req.log_path.clone(),
+                    initial_session_id: None,
+                    prompt,
+                    continuation_prompt: String::from(
+                        "Respond with ONLY the single raw JSON object conforming to the flag auditor schema.",
+                    ),
+                    timeout_secs,
+                    max_model_rotations: 2,
+                    flag_regex: req.flag_regex.clone(),
+                    live_pid_slot: None,
+                    loop_guard_config: None,
+                    watchdog: Some(StreamWatchdogConfig::for_scout(timeout_secs)),
+                    shared_tokens: None,
+                    slot_tokens: None,
+                    live_last_tool: None,
+                    solver_path: None,
+                    abort_on_tool_use: true,
+                    reset_session_on_rotate: true,
+                    sandbox_role: WorkerSandboxRole::Verifier,
+                    containers_conf_override: self.containers_conf_override.clone(),
+                    challenge_dir: Some(req.challenge_dir.clone()),
+                    extra_env: BTreeMap::new(),
+                    mcp_config_path: None,
+                    category: cat,
+                };
+                let oc_res = run_opencode_turn_with_rotation(&oc_cfg, cancel).await;
+                save_persisted_opencode_health(&self.workspace_root);
+                return match oc_res {
+                    Ok(out) => {
+                        let elapsed_ms = if out.elapsed_ms > 0 {
+                            out.elapsed_ms
+                        } else {
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                        };
+                        let response_text = match &out.outcome {
+                            AgyTurnOutcome::Completed { response, .. }
+                                if !response.trim().is_empty() =>
+                            {
+                                response.as_str()
+                            }
+                            _ => out.final_text.as_str(),
+                        };
+                        let json_val = extract_json_object_from_text(response_text)
+                            .or_else(|| extract_json_object_from_text(&out.final_text));
+                        match json_val {
+                            Some(val) => parse_audit_json(val, out.usage, elapsed_ms),
+                            None => FlagAuditOutcome::Skipped {
+                                reason: String::from(
+                                    "opencode flag auditor returned non-JSON output",
+                                ),
+                            },
+                        }
+                    }
+                    Err(err) => FlagAuditOutcome::Skipped {
+                        reason: format!("opencode flag auditor error: {err}"),
+                    },
+                };
+            }
+
+            FlagAuditOutcome::Skipped {
+                reason: String::from(
+                    "flag auditor requires shared ACP server or OpenCode fallback",
+                ),
+            }
         })
     }
 

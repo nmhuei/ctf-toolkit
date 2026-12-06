@@ -1287,6 +1287,8 @@ fn bot_status_and_diagnose_surface_opencode_rotations_open_world_and_scout_model
                 last_tool: None,
                 last_note: String::new(),
                 is_winner: false,
+                auditor_verdict: String::new(),
+                decoy_rejections: 0,
             }],
             owner_pid: None,
             stage_progress: None,

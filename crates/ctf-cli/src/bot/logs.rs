@@ -51,6 +51,7 @@ pub fn log_file_matches_filter(file_name: &str, role: Option<&str>, slot: Option
         match r {
             "solver" if !lower.contains("solver") => return false,
             "scout" if !lower.contains("scout") => return false,
+            "auditor" if !lower.contains("auditor") => return false,
             "decomposer" if !lower.starts_with("decomposer_") && !lower.contains("decomposer") => {
                 return false;
             }
@@ -469,7 +470,7 @@ pub async fn handle_bot_logs(
         Some(ref r)
             if matches!(
                 r.as_str(),
-                "solver" | "scout" | "decomposer" | "planner" | "orchestrator"
+                "solver" | "scout" | "auditor" | "decomposer" | "planner" | "orchestrator"
             ) =>
         {
             Some(r.clone())
@@ -478,7 +479,7 @@ pub async fn handle_bot_logs(
             return Err(CtfError::validation(
                 "role",
                 format!(
-                    "unsupported log role `{other}`; expected solver, scout, decomposer, planner, or orchestrator"
+                    "unsupported log role `{other}`; expected solver, scout, auditor, decomposer, planner, or orchestrator"
                 ),
             ));
         }

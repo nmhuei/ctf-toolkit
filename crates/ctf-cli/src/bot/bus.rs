@@ -216,6 +216,23 @@ pub fn summarize_bus_payload(
                 .unwrap_or_else(|| String::from("slot salvaged"));
             ("♻ SALVAGE", CellTone::Accent, msg)
         }
+        BusMessageKind::FlagAuditVerdict => {
+            let verdict = payload
+                .get("verdict")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let msg = compact_field(
+                payload,
+                &["counter_evidence", "cited_artifact", "flag_preview"],
+                flag_re,
+            )
+            .unwrap_or_else(|| verdict.to_owned());
+            match verdict {
+                "authentic" => ("✔ AUDIT_OK", CellTone::Success, msg),
+                "decoy" => ("✗ DECOY", CellTone::Error, msg),
+                _ => ("! AUDIT_HOLD", CellTone::Warning, msg),
+            }
+        }
         BusMessageKind::OrchestratorNote => {
             let msg = compact_field(payload, &["msg", "note", "detail", "reason"], flag_re)
                 .unwrap_or_else(|| String::from("note"));
@@ -235,6 +252,14 @@ pub fn format_compact_actor(sender: &str) -> (String, CellTone) {
         && let Ok(k) = rest.parse::<usize>()
     {
         return (format!("S{k}"), CellTone::Accent);
+    }
+    if let Some(rest) = trimmed.strip_prefix("auditor_slot_")
+        && let Ok(k) = rest.parse::<usize>()
+    {
+        return (format!("A{k}"), CellTone::AccentHi);
+    }
+    if trimmed.eq_ignore_ascii_case("auditor") {
+        return (String::from("AUD"), CellTone::AccentHi);
     }
     if let Some((_, slot_part)) = trimmed.rsplit_once("_slot_")
         && let Ok(k) = slot_part.parse::<usize>()
@@ -321,6 +346,7 @@ pub fn bus_kind_label(kind: BusMessageKind) -> &'static str {
         BusMessageKind::StageWitnessVerified => "stage_witness_verified",
         BusMessageKind::StageFailed => "stage_failed",
         BusMessageKind::SlotSalvaged => "slot_salvaged",
+        BusMessageKind::FlagAuditVerdict => "flag_audit_verdict",
     }
 }
 

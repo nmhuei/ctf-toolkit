@@ -242,7 +242,7 @@ pub fn render_section_rule(pal: &Palette, title: &str, width: usize) -> String {
 pub fn render_bot_state_badge(state: &str) -> (&'static str, CellTone) {
     match state.trim().to_ascii_lowercase().as_str() {
         "solved" | "verified" => (OK, CellTone::Success),
-        "speculative_running" | "running" | "planning" | "verifying" | "scouting" => {
+        "speculative_running" | "running" | "planning" | "verifying" | "auditing" | "scouting" => {
             ("▸", CellTone::Accent)
         }
         "distilling" | "poison_and_recover" | "model_switch" | "cooldown_wait" => {

@@ -824,6 +824,7 @@ pub struct AcpSessionSpec {
     pub challenge_dir: Option<PathBuf>,
     pub extra_env: BTreeMap<String, String>,
     pub containers_conf_override: Option<PathBuf>,
+    pub skip_rotation_accounting: bool,
 }
 
 impl Default for AcpSessionSpec {
@@ -842,6 +843,7 @@ impl Default for AcpSessionSpec {
             challenge_dir: None,
             extra_env: BTreeMap::new(),
             containers_conf_override: None,
+            skip_rotation_accounting: false,
         }
     }
 }
@@ -2718,7 +2720,9 @@ impl AcpClient {
                 )));
             }
         }
-        self.opened_session_count.fetch_add(1, Ordering::SeqCst);
+        if !spec.skip_rotation_accounting {
+            self.opened_session_count.fetch_add(1, Ordering::SeqCst);
+        }
         if !new_names.is_empty() {
             let spawned_delta = u64::try_from(new_names.len()).unwrap_or(u64::MAX);
             self.spawned_mcp_attachments

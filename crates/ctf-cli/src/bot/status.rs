@@ -150,6 +150,7 @@ fn is_non_terminal_state(state: &ChallengeBotState) -> bool {
         ChallengeBotState::Planning { .. }
             | ChallengeBotState::SpeculativeRunning { .. }
             | ChallengeBotState::Verifying { .. }
+            | ChallengeBotState::Auditing { .. }
             | ChallengeBotState::Distilling { .. }
             | ChallengeBotState::PoisonAndRecover { .. }
             | ChallengeBotState::ModelSwitch { .. }
@@ -368,6 +369,8 @@ fn scrub_pair_snapshot(pair: &PairStatusSnapshot, flag_re: Option<&Regex>) -> Pa
         sanitize_terminal_text(&scrub_sensitive_text(&scrubbed.solver_state, flag_re, None));
     scrubbed.scout_verdict =
         sanitize_terminal_text(&scrub_sensitive_text(&scrubbed.scout_verdict, flag_re, None));
+    scrubbed.auditor_verdict =
+        sanitize_terminal_text(&scrub_sensitive_text(&scrubbed.auditor_verdict, flag_re, None));
     scrubbed.last_tool = scrubbed.last_tool.map(|s| {
         sanitize_terminal_text(&scrub_sensitive_text(&s, flag_re, None))
     });
@@ -452,6 +455,8 @@ fn hydrate_fallback_pairs(
                     .map(|n| sanitize_terminal_text(&scrub_sensitive_text(&n, flag_re, None)))
                     .unwrap_or_default(),
                 is_winner,
+                auditor_verdict: String::new(),
+                decoy_rejections: slot_tel.map(|s| s.decoy_rejections).unwrap_or(0),
             }
         })
         .collect();
@@ -1567,6 +1572,9 @@ fn emit_status_report(
                     }
                     if pair.vetoes_issued > 0 {
                         sub_parts.push(format!("V:{}/{}", pair.vetoes_accepted, pair.vetoes_issued));
+                    }
+                    if pair.decoy_rejections > 0 {
+                        sub_parts.push(format!("D:{}", pair.decoy_rejections));
                     }
                     if !pair.last_note.trim().is_empty() {
                         sub_parts.push(truncate_cells(&pair.last_note, 48));

@@ -1,4 +1,5 @@
 mod breaker;
+pub mod flag_audit;
 mod local_env;
 mod runner;
 mod scout;
@@ -2035,6 +2036,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 verified_flag: None,
                 receipt: None,
                 promoted_solver_path: None,
+                auto_submit_held: false,
             });
         }
 
@@ -2155,6 +2157,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         let filter_blocked_models: Arc<StdMutex<HashSet<String>>> =
             Arc::new(StdMutex::new(HashSet::new()));
         let formalizer_semaphore = Arc::new(Semaphore::new(1));
+        let auditor_semaphore = Arc::new(Semaphore::new(1));
+        let flag_audit_state = Arc::new(flag_audit::FlagAuditState::new());
         let verify_lock = Arc::new(tokio::sync::Mutex::new(()));
         let lease = Arc::new(RunLease::new());
         let race_cancel = cancel.child_token();
@@ -2402,6 +2406,8 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 shared_billable_tokens: Arc::clone(&shared_billable_tokens),
                 cached_binary_hashes: Arc::clone(&cached_binary_hashes),
                 slot_alive_flags: Arc::clone(&slot_alive_flags),
+                flag_audit_state: Arc::clone(&flag_audit_state),
+                auditor_semaphore: Arc::clone(&auditor_semaphore),
             };
 
             let runner = AgyBotOrchestrator {

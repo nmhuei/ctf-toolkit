@@ -134,6 +134,8 @@ pub struct BotStateSnapshot {
     pub promoted_solvers: BTreeMap<String, PathBuf>,
     #[serde(skip)]
     pub raw_receipts: BTreeMap<String, VerificationReceipt>,
+    #[serde(skip)]
+    pub held_auto_submit_cids: std::collections::BTreeSet<String>,
 }
 
 impl BotStateSnapshot {
@@ -194,6 +196,10 @@ impl BotStateSnapshot {
                 entry.post_tool_recoveries = entry
                     .post_tool_recoveries
                     .saturating_add(tel.post_tool_recoveries);
+                entry.auditor_runs = entry.auditor_runs.saturating_add(tel.auditor_runs);
+                entry.decoy_rejections = entry
+                    .decoy_rejections
+                    .saturating_add(tel.decoy_rejections);
                 if let Some(slot) = tel.winning_slot {
                     let c = entry.winning_slot_counts.entry(slot).or_insert(0);
                     *c = c.saturating_add(1);
@@ -348,6 +354,7 @@ fn bot_state_priority(state: &ChallengeBotState) -> u8 {
         ChallengeBotState::QuarantinedRefused { .. }
         | ChallengeBotState::Exhausted { .. }
         | ChallengeBotState::Cancelled { .. } => 90,
+        ChallengeBotState::Auditing { .. } => 65,
         ChallengeBotState::Verifying { .. } => 60,
         ChallengeBotState::SpeculativeRunning { .. }
         | ChallengeBotState::ModelSwitch { .. }
@@ -387,6 +394,7 @@ fn scrub_snapshot_fields(snap: &mut WorkerStatusSnapshot, flag_regex: Option<&Re
     for pair in &mut snap.pairs {
         pair.last_note = scrub_sensitive_text(&pair.last_note, flag_regex, None);
         pair.hypothesis = scrub_sensitive_text(&pair.hypothesis, flag_regex, None);
+        pair.auditor_verdict = scrub_sensitive_text(&pair.auditor_verdict, flag_regex, None);
         if let Some(ref mut tool) = pair.last_tool {
             *tool = scrub_sensitive_text(tool, flag_regex, None);
         }
@@ -559,14 +567,20 @@ impl LiveStatusWriter {
             let mut snap = lock_unpoisoned(&self.state);
             let prev_state = snap.state.clone();
             let prev_stage = snap.stage_progress.clone();
-            let prev_any_verifying = snap.pairs.iter().any(|p| p.solver_state == "verifying");
+            let prev_any_verifying = snap
+                .pairs
+                .iter()
+                .any(|p| p.solver_state == "verifying" || p.solver_state == "auditing");
             mutate(&mut snap);
             if matches!(prev_state, ChallengeBotState::Solved { .. })
                 && !matches!(snap.state, ChallengeBotState::Solved { .. })
             {
                 snap.state = prev_state;
             } else if !is_terminal_bot_state(&snap.state) {
-                let any_verifying = snap.pairs.iter().any(|p| p.solver_state == "verifying");
+                let any_verifying = snap
+                    .pairs
+                    .iter()
+                    .any(|p| p.solver_state == "verifying" || p.solver_state == "auditing");
                 let any_running = snap
                     .pairs
                     .iter()
@@ -697,6 +711,9 @@ pub(super) fn record_outcome_into_snapshot(
     }
     if let Some(receipt) = outcome.receipt {
         snapshot.raw_receipts.insert(cid.clone(), receipt);
+    }
+    if outcome.auto_submit_held {
+        snapshot.held_auto_submit_cids.insert(cid.clone());
     }
     snapshot.workers.insert(cid, outcome.status);
 }

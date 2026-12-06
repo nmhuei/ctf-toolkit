@@ -42,6 +42,7 @@ pub enum BusMessageKind {
     StageWitnessVerified,
     StageFailed,
     SlotSalvaged,
+    FlagAuditVerdict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

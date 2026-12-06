@@ -86,6 +86,8 @@ pub struct BotRunCmd {
     pub no_decompose: bool,
     pub decomposer_model: Option<String>,
     pub specialist_model: Option<String>,
+    pub no_decoy_audit: bool,
+    pub auditor_model: Option<String>,
     pub exclude: Vec<String>,
     pub target: Vec<String>,
     pub callback_url: Option<String>,
@@ -139,6 +141,7 @@ fn is_live_milestone_kind(kind: BusMessageKind) -> bool {
             | BusMessageKind::StageEscalated
             | BusMessageKind::StageWitnessVerified
             | BusMessageKind::StageFailed
+            | BusMessageKind::FlagAuditVerdict
     )
 }
 
@@ -969,6 +972,14 @@ pub async fn handle_bot_run(
     {
         bot_cfg.specialist_model = resolve_model_alias(sm);
     }
+    if req.no_decoy_audit {
+        bot_cfg.enable_decoy_audit = false;
+    }
+    if let Some(ref am) = req.auditor_model
+        && !am.trim().is_empty()
+    {
+        bot_cfg.auditor_model = resolve_model_alias(am);
+    }
     if !req.opencode_models.is_empty() {
         let mut custom_oc = Vec::new();
         for raw in &req.opencode_models {
@@ -1407,10 +1418,9 @@ pub async fn handle_bot_run(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
-    let has_unsubmitted_verified = snapshot
-        .verified_flags
-        .keys()
-        .any(|cid| !recorded_submit_map.contains_key(cid));
+    let has_unsubmitted_verified = snapshot.verified_flags.keys().any(|cid| {
+        !recorded_submit_map.contains_key(cid) && !snapshot.held_auto_submit_cids.contains(cid)
+    });
 
     let mut submit_ctx = pre_resolved_submit_ctx;
     let mut fallback_cookie_ctx: Option<(ctf_net::client::CtfHttpClient, String)> = None;
@@ -1451,7 +1461,9 @@ pub async fn handle_bot_run(
                 if HoardService::stash(&db, &ws, cid, raw_flag, false).is_ok() {
                     hoarded = true;
                 }
-                if let Some((ref platform, ref submitter)) = submit_ctx {
+                if snapshot.held_auto_submit_cids.contains(cid) {
+                    submitted = Some(String::from("held_by_auditor"));
+                } else if let Some((ref platform, ref submitter)) = submit_ctx {
                     let opts = SubmitOptions {
                         force: false,
                         explicit_flag_format: flag_format.clone(),

@@ -55,6 +55,10 @@ pub enum ChallengeBotState {
         attempt: u32,
         epoch: u64,
     },
+    Auditing {
+        attempt: u32,
+        epoch: u64,
+    },
     Distilling {
         attempt: u32,
         reason: String,
@@ -98,6 +102,7 @@ impl ChallengeBotState {
             Self::Planning { .. } => "planning",
             Self::SpeculativeRunning { .. } => "speculative_running",
             Self::Verifying { .. } => "verifying",
+            Self::Auditing { .. } => "auditing",
             Self::Distilling { .. } => "distilling",
             Self::PoisonAndRecover { .. } => "poison_and_recover",
             Self::ModelSwitch { .. } => "model_switch",
@@ -133,6 +138,10 @@ pub struct PairStatusSnapshot {
     pub last_tool: Option<String>,
     pub last_note: String,
     pub is_winner: bool,
+    #[serde(default)]
+    pub auditor_verdict: String,
+    #[serde(default)]
+    pub decoy_rejections: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -166,6 +175,14 @@ pub struct SlotTelemetry {
     pub model_switches: u32,
     #[serde(default)]
     pub opencode_rotations: u32,
+    #[serde(default)]
+    pub auditor_ms: u64,
+    #[serde(default)]
+    pub auditor_tokens: u64,
+    #[serde(default)]
+    pub auditor_runs: u32,
+    #[serde(default)]
+    pub decoy_rejections: u32,
     pub last_failure_reason: Option<String>,
     pub conversation_ids: Vec<String>,
 }
@@ -218,6 +235,14 @@ pub struct ChallengeTelemetry {
     pub raw_category_label: Option<String>,
     #[serde(default)]
     pub launch_mode: Option<LaunchMode>,
+    #[serde(default)]
+    pub auditor_ms: u64,
+    #[serde(default)]
+    pub auditor_tokens: u64,
+    #[serde(default)]
+    pub auditor_runs: u32,
+    #[serde(default)]
+    pub decoy_rejections: u32,
     pub last_failure_reason: Option<String>,
     pub slots: Vec<SlotTelemetry>,
 }
@@ -262,6 +287,10 @@ pub struct CategoryTelemetrySummary {
     pub filter_blocks: u32,
     pub filter_recoveries: u32,
     pub post_tool_recoveries: u32,
+    #[serde(default)]
+    pub auditor_runs: u32,
+    #[serde(default)]
+    pub decoy_rejections: u32,
     pub winning_slot_counts: BTreeMap<usize, usize>,
     pub winning_model_counts: BTreeMap<String, usize>,
 }
@@ -338,6 +367,7 @@ impl WorkerStatusSnapshot {
         for pair in &mut clean.pairs {
             pair.last_note = scrub_sensitive_text(&pair.last_note, None, None);
             pair.hypothesis = scrub_sensitive_text(&pair.hypothesis, None, None);
+            pair.auditor_verdict = scrub_sensitive_text(&pair.auditor_verdict, None, None);
             if let Some(ref mut tool) = pair.last_tool {
                 *tool = scrub_sensitive_text(tool, None, None);
             }
@@ -375,6 +405,7 @@ pub struct ChallengeBotOutcome {
     pub verified_flag: Option<String>,
     pub receipt: Option<VerificationReceipt>,
     pub promoted_solver_path: Option<PathBuf>,
+    pub auto_submit_held: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -532,6 +563,33 @@ pub struct LiveQuotaSnapshot {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+#[derive(Debug, Clone)]
+pub struct FlagAuditRequest {
+    pub slot_index: usize,
+    pub model: String,
+    pub category: String,
+    pub slot_dir: PathBuf,
+    pub challenge_dir: PathBuf,
+    pub log_path: PathBuf,
+    pub prompt: String,
+    pub json_schema: String,
+    pub timeout_secs: u64,
+    pub use_opencode: bool,
+    pub flag_regex: Option<Regex>,
+}
+
+#[derive(Debug, Clone)]
+pub enum FlagAuditOutcome {
+    Audited {
+        audit: super::flag_audit::FlagAuthenticityAudit,
+        usage: AgyUsage,
+        elapsed_ms: u64,
+    },
+    Skipped {
+        reason: String,
+    },
+}
+
 pub trait BotRunnerBackend: Send + Sync {
     fn run_solver_turn<'a>(
         &'a self,
@@ -636,6 +694,19 @@ pub trait BotRunnerBackend: Send + Sync {
         })
     }
 
+    fn run_flag_auditor<'a>(
+        &'a self,
+        req: &'a FlagAuditRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, FlagAuditOutcome> {
+        let _ = (req, cancel);
+        Box::pin(async {
+            FlagAuditOutcome::Skipped {
+                reason: String::from("flag auditor unavailable on runner backend"),
+            }
+        })
+    }
+
     fn launch_mode(&self) -> LaunchMode {
         LaunchMode::SingleTurnPrint
     }
@@ -682,6 +753,7 @@ pub(super) struct SlotOutcome {
     pub(super) verifier_runs: u32,
     pub(super) first_solve_ms: Option<u64>,
     pub(super) stage_progress: Option<StageProgressSnapshot>,
+    pub(super) auto_submit_held: bool,
 }
 
 pub(super) struct SlotRunContext {
@@ -726,6 +798,8 @@ pub(super) struct SlotRunContext {
     pub(super) shared_billable_tokens: Arc<AtomicU64>,
     pub(super) cached_binary_hashes: Arc<Vec<(String, String)>>,
     pub(super) slot_alive_flags: Arc<Vec<std::sync::atomic::AtomicBool>>,
+    pub(super) flag_audit_state: Arc<super::flag_audit::FlagAuditState>,
+    pub(super) auditor_semaphore: Arc<Semaphore>,
 }
 
 #[derive(Default)]
@@ -750,6 +824,10 @@ pub(super) struct SlotTelemetryAccum {
     pub(super) transient_api_errors: u32,
     pub(super) model_switches: u32,
     pub(super) opencode_rotations: u32,
+    pub(super) auditor_ms: u64,
+    pub(super) auditor_tokens: u64,
+    pub(super) auditor_runs: u32,
+    pub(super) decoy_rejections: u32,
     pub(super) last_failure_reason: Option<String>,
     pub(super) conversation_ids: Vec<String>,
 }
@@ -817,6 +895,10 @@ impl SlotTelemetryAccum {
             transient_api_errors: self.transient_api_errors,
             model_switches: self.model_switches,
             opencode_rotations: self.opencode_rotations,
+            auditor_ms: self.auditor_ms,
+            auditor_tokens: self.auditor_tokens,
+            auditor_runs: self.auditor_runs,
+            decoy_rejections: self.decoy_rejections,
             last_failure_reason: self.last_failure_reason.clone(),
             conversation_ids: self.conversation_ids.clone(),
         }

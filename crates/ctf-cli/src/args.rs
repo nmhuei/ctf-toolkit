@@ -354,6 +354,7 @@ pub enum EscalateAction {
 }
 
 #[derive(Subcommand, Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum BotAction {
     #[command(about = "List supported agy bot models, aliases, and escalation ladder")]
     Models {
@@ -536,6 +537,19 @@ pub enum BotAction {
 
         #[arg(
             long,
+            help = "Disable flag authenticity / anti-decoy auditor before promotion and live submission"
+        )]
+        no_decoy_audit: bool,
+
+        #[arg(
+            long,
+            value_name = "MODEL",
+            help = "Override flag authenticity auditor model slug or alias (default: gemini-4-hydrogen-low)"
+        )]
+        auditor_model: Option<String>,
+
+        #[arg(
+            long,
             value_delimiter = ',',
             value_name = "FILTER",
             help = "Exclude challenges matching ID, slug, or name substring (repeatable or comma-separated)"
@@ -601,7 +615,7 @@ pub enum BotAction {
         #[arg(help = "Challenge ID, slug, or name")]
         challenge: String,
 
-        #[arg(long, value_name = "ROLE", help = "Filter role (solver, scout, decomposer, planner, orchestrator)")]
+        #[arg(long, value_name = "ROLE", help = "Filter role (solver, scout, auditor, decomposer, planner, orchestrator)")]
         role: Option<String>,
 
         #[arg(long, value_name = "K", help = "Filter slot or paired scout index")]
@@ -638,6 +652,7 @@ pub enum BotAction {
 }
 
 #[derive(Subcommand, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     #[command(about = "Run runtime environment or live platform health diagnostics")]
     Doctor {

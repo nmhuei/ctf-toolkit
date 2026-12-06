@@ -29,6 +29,8 @@ rand = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 zip = { workspace = true }
+rustpython-ruff_python_parser = { workspace = true }
+rustpython-ruff_python_ast = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

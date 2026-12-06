@@ -2720,6 +2720,10 @@ pub(super) fn finalize_challenge_outcome(
     let mut tool_errors: u32 = 0;
     let mut mcp_calls_done: u32 = 0;
     let mut opencode_rotations: u32 = 0;
+    let mut auditor_ms: u64 = 0;
+    let mut auditor_tokens: u64 = 0;
+    let mut auditor_runs: u32 = 0;
+    let mut decoy_rejections: u32 = 0;
     let mut last_failure_reason: Option<String> = None;
     let mut slots_telemetry: Vec<SlotTelemetry> = Vec::with_capacity(finished_outcomes.len());
 
@@ -2738,6 +2742,10 @@ pub(super) fn finalize_challenge_outcome(
         mcp_calls_done = mcp_calls_done.saturating_add(out.slot_telemetry.mcp_calls_done);
         opencode_rotations =
             opencode_rotations.saturating_add(out.slot_telemetry.opencode_rotations);
+        auditor_ms = auditor_ms.saturating_add(out.slot_telemetry.auditor_ms);
+        auditor_tokens = auditor_tokens.saturating_add(out.slot_telemetry.auditor_tokens);
+        auditor_runs = auditor_runs.saturating_add(out.slot_telemetry.auditor_runs);
+        decoy_rejections = decoy_rejections.saturating_add(out.slot_telemetry.decoy_rejections);
         usage_breakdown.add_delta(&out.slot_telemetry.usage);
         if let Some(ft) = out.slot_telemetry.first_tool_ms {
             first_tool_ms = Some(first_tool_ms.map_or(ft, |cur| cur.min(ft)));
@@ -2801,6 +2809,7 @@ pub(super) fn finalize_challenge_outcome(
         verified_flag,
         raw_receipt,
         promoted_solver_path,
+        auto_submit_held,
     ) = if let Some(primary) = primary_outcome {
         let solved = matches!(primary.state, ChallengeBotState::Solved { .. });
         let win_slot = solved.then_some(primary.slot_index);
@@ -2817,6 +2826,7 @@ pub(super) fn finalize_challenge_outcome(
             primary.verified_flag.clone(),
             primary.raw_receipt.clone(),
             primary.promoted_solver_path.clone(),
+            primary.auto_submit_held,
         )
     } else if cancelled {
         (
@@ -2833,6 +2843,7 @@ pub(super) fn finalize_challenge_outcome(
             None,
             None,
             None,
+            false,
         )
     } else {
         (
@@ -2850,6 +2861,7 @@ pub(super) fn finalize_challenge_outcome(
             None,
             None,
             None,
+            false,
         )
     };
 
@@ -2920,6 +2932,10 @@ pub(super) fn finalize_challenge_outcome(
         open_world_mode,
         raw_category_label: raw_category_label.clone(),
         launch_mode: Some(launch_mode),
+        auditor_ms,
+        auditor_tokens,
+        auditor_runs,
+        decoy_rejections,
         last_failure_reason: last_failure_reason.clone(),
         slots: slots_telemetry,
     };
@@ -3037,6 +3053,7 @@ pub(super) fn finalize_challenge_outcome(
         verified_flag,
         receipt: raw_receipt,
         promoted_solver_path,
+        auto_submit_held,
     })
 }
 

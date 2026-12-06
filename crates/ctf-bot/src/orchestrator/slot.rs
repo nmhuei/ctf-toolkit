@@ -62,7 +62,7 @@ use super::slot_live::{
     LiveTurnInput, LiveTurnResult, broadcast_slot_salvaged, refresh_verified_exports_file,
 };
 use super::slot_outcome::PostTurnOutcomeInput;
-use super::slot_verify::{PostTurnVerifyInput, PostVerifyStep};
+use super::slot_verify::{PostTurnVerifyInput, PostVerifyAuditDecision, PostVerifyStep};
 use super::stage_coord::StageLeaseGuard;
 use super::status::{append_scrubbed_live_log, lock_unpoisoned};
 use super::types::{
@@ -459,6 +459,7 @@ pub(super) struct SlotExit {
     pub(super) raw_receipt: Option<VerificationReceipt>,
     pub(super) promoted_solver_path: Option<PathBuf>,
     pub(super) first_solve_ms: Option<u64>,
+    pub(super) auto_submit_held: bool,
 }
 
 impl SlotExit {
@@ -470,6 +471,7 @@ impl SlotExit {
             raw_receipt: None,
             promoted_solver_path: None,
             first_solve_ms: None,
+            auto_submit_held: false,
         }
     }
 }
@@ -727,6 +729,7 @@ impl SlotState {
             verifier_runs: self.accum.verifier_runs,
             first_solve_ms: exit.first_solve_ms,
             stage_progress,
+            auto_submit_held: exit.auto_submit_held,
         }
     }
 }
@@ -1344,9 +1347,81 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         {
             let flag_digest = blake3::hash(verified_flag.as_bytes()).to_hex().to_string();
             let flag_preview = redact_flag_preview(&verified_flag);
-            let mut live_submit_status = "none";
+            drop(verify_guard);
 
-            if let Some(ref hook) = self.submit_hook {
+            let is_salvage = matches!(
+                context_label,
+                "wall_cap_salvage" | "preempt_salvage" | "veto_salvage"
+            );
+            let audit_decision = self
+                .run_post_verify_flag_audit(
+                    item,
+                    ctx,
+                    state,
+                    &receipt,
+                    candidate_path,
+                    &digest,
+                    &verified_flag,
+                    &flag_digest,
+                    &flag_preview,
+                    &eff_verifier.config.target_env,
+                    is_salvage,
+                    cancel,
+                )
+                .await;
+
+            let mut auto_submit_held = false;
+            match audit_decision {
+                PostVerifyAuditDecision::Allow => {}
+                PostVerifyAuditDecision::AllowHoldAutoSubmit { reason } => {
+                    auto_submit_held = true;
+                    append_scrubbed_live_log(
+                        &ctx.live_log_path,
+                        &format!(
+                            "slot_{} {context_label}_audit_hold_auto_submit preview={flag_preview} reason={reason}",
+                            ctx.slot_index
+                        ),
+                        ctx.compiled_flag_regex.as_ref(),
+                        Some(&verified_flag),
+                    );
+                }
+                PostVerifyAuditDecision::RejectDecoy {
+                    evidence_kind,
+                    cited_artifact,
+                    counter_evidence,
+                    next_action,
+                    ..
+                } => {
+                    state.last_verified_solver = Some((digest, false));
+                    state.accum.verifier_failures = state.accum.verifier_failures.saturating_add(1);
+                    let feedback = format!(
+                        "FLAG AUTHENTICITY AUDITOR REJECTED {context_label} CANDIDATE AS DECOY ({evidence_kind:?} [{cited_artifact}]: {counter_evidence} | NEXT: {next_action})"
+                    );
+                    state.last_verifier_feedback = Some(feedback.clone());
+                    state.pending_veto_pin = Some(feedback);
+                    return None;
+                }
+            }
+
+            let verify_guard = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => None,
+                guard = ctx.verify_lock.lock() => Some(guard),
+            }?;
+            if cancel.is_cancelled() || !ctx.lease.try_acquire() {
+                drop(verify_guard);
+                return None;
+            }
+
+            let mut live_submit_status = if auto_submit_held {
+                "held_by_auditor"
+            } else {
+                "none"
+            };
+
+            if !auto_submit_held
+                && let Some(ref hook) = self.submit_hook
+            {
                 let reject_info: Option<(String, u32, bool)> = if self
                     .live_submit_state
                     .is_rejected_digest(&flag_digest)
@@ -1518,6 +1593,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 raw_receipt: Some(receipt),
                 promoted_solver_path: promoted_path,
                 first_solve_ms,
+                auto_submit_held,
             });
         }
 

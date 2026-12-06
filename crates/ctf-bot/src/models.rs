@@ -12,6 +12,7 @@ pub const DEFAULT_SOLVER_MODEL: &str = "gemini-4-hydrogen-high";
 pub const DEFAULT_SCOUT_MODEL: &str = "gemini-4-hydrogen-high";
 pub const DEFAULT_PLANNER_MODEL: &str = "gemini-4-hydrogen-high";
 pub const DEFAULT_SPECIALIST_MODEL: &str = "gemini-4-neon-xhigh";
+pub const DEFAULT_AUDITOR_MODEL: &str = "gemini-4-hydrogen-low";
 pub const SOLVER_PROMPT: &str = "/goal implement task.md";
 pub const SCOUT_PROMPT: &str = "/goal implement scout_task.md";
 pub const BOT_DIR_NAME: &str = ".ctf-bot";
@@ -415,6 +416,18 @@ fn default_specialist_model() -> String {
     String::from(DEFAULT_SPECIALIST_MODEL)
 }
 
+fn default_enable_decoy_audit() -> bool {
+    true
+}
+
+fn default_auditor_model() -> String {
+    String::from(DEFAULT_AUDITOR_MODEL)
+}
+
+fn default_auditor_timeout_secs() -> u64 {
+    20
+}
+
 fn default_opencode_binary() -> String {
     String::from(crate::opencode::DEFAULT_OPENCODE_BINARY)
 }
@@ -451,6 +464,8 @@ pub struct BotBudgets {
     pub pacer_safety_margin_bps: u16,
     #[serde(default = "default_decomposer_timeout_secs")]
     pub decomposer_timeout_secs: u64,
+    #[serde(default = "default_auditor_timeout_secs")]
+    pub auditor_timeout_secs: u64,
 }
 
 impl Default for BotBudgets {
@@ -478,6 +493,7 @@ impl Default for BotBudgets {
             pacer_rpm_limit: default_pacer_rpm_limit(),
             pacer_safety_margin_bps: default_pacer_safety_margin_bps(),
             decomposer_timeout_secs: default_decomposer_timeout_secs(),
+            auditor_timeout_secs: default_auditor_timeout_secs(),
         }
     }
 }
@@ -509,6 +525,10 @@ pub struct BotConfig {
     pub task_decomposer_model: String,
     #[serde(default = "default_specialist_model")]
     pub specialist_model: String,
+    #[serde(default = "default_enable_decoy_audit")]
+    pub enable_decoy_audit: bool,
+    #[serde(default = "default_auditor_model")]
+    pub auditor_model: String,
     pub category_soft_cap: usize,
     pub auto_submit: bool,
     #[serde(default)]
@@ -545,6 +565,8 @@ impl Default for BotConfig {
             enable_task_decomposer: default_enable_task_decomposer(),
             task_decomposer_model: default_task_decomposer_model(),
             specialist_model: default_specialist_model(),
+            enable_decoy_audit: default_enable_decoy_audit(),
+            auditor_model: default_auditor_model(),
             category_soft_cap: 2,
             auto_submit: false,
             launch_mode: LaunchMode::SingleTurnPrint,
@@ -571,6 +593,12 @@ impl BotConfig {
             default_specialist_model()
         } else {
             resolved_specialist
+        };
+        let resolved_auditor = resolve_model_alias(&self.auditor_model);
+        self.auditor_model = if resolved_auditor.trim().is_empty() {
+            default_auditor_model()
+        } else {
+            resolved_auditor
         };
         for item in &mut self.escalation_ladder {
             *item = resolve_model_alias(item);
@@ -983,6 +1011,11 @@ impl WorkerPaths {
 
     pub fn task_decomposition_path(&self) -> PathBuf {
         self.dir.join("task_decomposition.json")
+    }
+
+    pub fn auditor_stream_ndjson(&self, slot_index: usize) -> PathBuf {
+        self.logs_dir
+            .join(format!("slot_{slot_index}_auditor.ndjson"))
     }
 
     pub fn for_formal_stage(
