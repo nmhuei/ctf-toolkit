@@ -710,19 +710,24 @@ pub async fn handle_bridge(
                 .flatten()
                 .unwrap_or_default();
             let pid = read_pid_file(&pid_path).filter(|&p| is_pid_alive(p));
-            let alive = uds_path.exists()
-                && !token.trim().is_empty()
-                && BridgeClient::connect_uds(&uds_path, token.trim())
-                    .await
-                    .is_ok();
+            let (alive, extension_connected) = if uds_path.exists() && !token.trim().is_empty() {
+                match BridgeClient::connect_uds(&uds_path, token.trim()).await {
+                    Ok(client) => (true, client.extension_connected()),
+                    Err(_) => (false, false),
+                }
+            } else {
+                (false, false)
+            };
             #[derive(Serialize)]
             struct BridgeStatus {
                 running: bool,
+                extension_connected: bool,
                 uds_path: String,
                 pid: Option<u32>,
             }
             let report = BridgeStatus {
                 running: alive,
+                extension_connected,
                 uds_path: uds_path.to_string_lossy().into_owned(),
                 pid,
             };
@@ -738,6 +743,11 @@ pub async fn handle_bridge(
                 OutputFormat::Plain => {
                     sink.emit_plain_row(&[
                         if alive { "running" } else { "stopped" },
+                        if extension_connected {
+                            "extension_connected"
+                        } else {
+                            "extension_disconnected"
+                        },
                         report.uds_path.as_str(),
                     ])
                     .map_err(|e| CtfError::io("write plain", e))?;
@@ -745,9 +755,17 @@ pub async fn handle_bridge(
                 OutputFormat::Human => {
                     sink.emit_header("bridge", "status")
                         .map_err(|e| CtfError::io("write header", e))?;
+                    let ext_label = if !alive {
+                        ""
+                    } else if extension_connected {
+                        ", extension connected"
+                    } else {
+                        ", extension disconnected"
+                    };
                     sink.emit_ok(&format!(
-                        "bridge: {} ({})",
+                        "bridge: {}{} ({})",
                         if alive { "running" } else { "stopped" },
+                        ext_label,
                         report.uds_path
                     ))
                     .map_err(|e| CtfError::io("write ok", e))?;

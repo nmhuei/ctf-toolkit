@@ -3,6 +3,7 @@ pub mod custom_rest;
 pub mod generic_html;
 pub mod gzctf;
 pub mod rctf;
+pub mod traboda;
 
 pub use ctfd::{CtfdAdapter, CtfdWindowInit, parse_window_init};
 pub use custom_rest::{
@@ -16,12 +17,19 @@ pub use gzctf::{
     extract_game_id_from_url, solve_hash_pow, verify_hash_pow,
 };
 pub use rctf::{RctfAdapter, decode_rctf_team_token, looks_like_jwt, parse_rctf_meta_config};
+pub use traboda::{
+    TRABODA_LIST_CHALLENGES_QUERY_ID, TRABODA_ME_QUERY_ID, TrabodaAdapter,
+    format_traboda_endpoint, parse_submit_result, parse_traboda_challenge,
+    parse_traboda_scoreboard,
+};
 
 use crate::verdict::VerdictEvaluator;
 use ctf_core::error::{CtfError, CtfResult};
+use ctf_net::bridge::BridgeClient;
 use ctf_net::client::{CtfHttpClient, HttpResponse, SafeRequest, exp_backoff_equal_jitter};
 use ctf_net::waf::{WafVendor, WafVerdict};
 use http::HeaderMap;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use url::Url;
@@ -119,6 +127,7 @@ pub(crate) async fn fetch_detail_with_gate(
 ) -> CtfResult<Option<HttpResponse>> {
     let mut transport_retries: u8 = 0;
     let mut rate_limit_retries: u8 = 0;
+    let prefer_bridge = AtomicBool::new(false);
 
     loop {
         gate.wait_if_cooling().await;
@@ -126,7 +135,7 @@ pub(crate) async fn fetch_detail_with_gate(
             .with_headers(headers.clone())
             .with_timeout(timeout)
             .with_max_retries(0);
-        match client.send_safe(req).await {
+        match BridgeClient::send_safe_with_fallback(client, req, &prefer_bridge, false).await {
             Ok(resp) if resp.status == 200 => {
                 if let Some(err) = check_http_status_err(platform, "fetch_challenge_detail", &resp)
                 {

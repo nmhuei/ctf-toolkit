@@ -10,8 +10,9 @@ mod util;
 
 pub use adapters::{
     CtfdAdapter, CtfdWindowInit, CustomRestAdapter, GenericHtmlAdapter, GzctfAdapter,
-    GzctfAnswerResult, HashPowConfig, RctfAdapter, decrypt_api_data, encrypt_api_data,
-    extract_game_id_from_url, parse_window_init, solve_hash_pow,
+    GzctfAnswerResult, HashPowConfig, RctfAdapter, TrabodaAdapter, decrypt_api_data,
+    encrypt_api_data, extract_game_id_from_url, format_traboda_endpoint, parse_submit_result,
+    parse_traboda_challenge, parse_traboda_scoreboard, parse_window_init, solve_hash_pow,
     validate_custom_rest_challenges_payload, verify_hash_pow,
 };
 pub use cache::{AttributionCache, AttributionFetchOutcome};

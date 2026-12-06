@@ -1,7 +1,7 @@
 use crate::adapters::{
     CtfdAdapter, CustomRestAdapter, GenericHtmlAdapter, GzctfAdapter, RctfAdapter,
-    extract_game_id_from_url, parse_window_init, scrape_challenges_from_html,
-    validate_custom_rest_challenges_payload,
+    TRABODA_ME_QUERY_ID, TrabodaAdapter, extract_game_id_from_url, parse_window_init,
+    scrape_challenges_from_html, validate_custom_rest_challenges_payload,
 };
 use crate::declarative::{
     DeclarativeAdapter, DeclarativeSpec, ProbeSpec, load_builtin_specs, load_specs_registry,
@@ -11,19 +11,21 @@ use crate::util::{extract_html_title, random_hex, resolve_origin_url, resolve_pl
 use ctf_core::error::{CtfError, CtfResult};
 use ctf_core::models::{Confidence, PlatformInfo};
 use ctf_core::secret::SecretString;
-use ctf_net::client::{CtfHttpClient, HttpResponse, SafeRequest};
+use ctf_net::bridge::BridgeClient;
+use ctf_net::client::{CtfHttpClient, HttpResponse, MutationRequest, SafeRequest};
 use ctf_net::origin::{OriginKey, Scheme, normalize_origin};
 use ctf_net::waf::{WafVendor, WafVerdict};
 use futures_util::stream::{self, StreamExt};
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, SET_COOKIE};
 use http::HeaderMap;
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::OnceCell;
@@ -607,6 +609,7 @@ enum ProbeKind {
     GzctfGames,
     CtfdChallenges,
     RctfChalls,
+    TrabodaGraphql,
     Declarative(Box<DeclarativeSpec>),
 }
 
@@ -616,6 +619,7 @@ impl ProbeKind {
             Self::GzctfConfig | Self::GzctfGames => "gzctf",
             Self::CtfdChallenges => "ctfd",
             Self::RctfChalls => "rctf",
+            Self::TrabodaGraphql => "traboda",
             Self::Declarative(spec) => spec.key.as_str(),
         }
     }
@@ -635,12 +639,17 @@ struct ProbeOutcome {
 pub struct PlatformDetector {
     client: Arc<CtfHttpClient>,
     specs: Vec<DeclarativeSpec>,
+    prefer_bridge: Arc<AtomicBool>,
 }
 
 impl PlatformDetector {
     pub fn new(client: Arc<CtfHttpClient>) -> CtfResult<Self> {
         let specs = load_builtin_specs()?;
-        Ok(Self { client, specs })
+        Ok(Self {
+            client,
+            specs,
+            prefer_bridge: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     pub fn with_overrides(
@@ -654,7 +663,11 @@ impl PlatformDetector {
             .into_iter()
             .map(|e| e.metadata.clone())
             .collect();
-        Ok(Self { client, specs })
+        Ok(Self {
+            client,
+            specs,
+            prefer_bridge: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     pub fn declarative_specs(&self) -> &[DeclarativeSpec] {
@@ -671,14 +684,15 @@ impl PlatformDetector {
             return self.build_forced(&target, forced, opts, None);
         }
 
-        let resp = self
-            .client
-            .send_safe(
-                SafeRequest::get(target.base_url.clone())
-                    .with_timeout(Duration::from_secs(15))
-                    .with_max_retries(1),
-            )
-            .await?;
+        let resp = BridgeClient::send_safe_with_fallback(
+            &self.client,
+            SafeRequest::get(target.base_url.clone())
+                .with_timeout(Duration::from_secs(15))
+                .with_max_retries(1),
+            &self.prefer_bridge,
+            false,
+        )
+        .await?;
         let snapshot = RootSnapshot::from_response(&resp);
         self.detect_with_snapshot(&target, &snapshot, opts).await
     }
@@ -744,17 +758,19 @@ impl PlatformDetector {
         let probe_tasks = build_prioritized_probes(&priority_keys, &specs);
         let canary_cell: Arc<OnceCell<Option<CanaryBaseline>>> = Arc::new(OnceCell::new());
         let client = Arc::clone(&self.client);
+        let prefer_bridge = Arc::clone(&self.prefer_bridge);
         let target_clone = target.clone();
         let probe_token = opts.token.clone();
 
         let results: Vec<ProbeOutcome> = stream::iter(probe_tasks.into_iter().enumerate())
             .map(|(priority, kind)| {
                 let cli = Arc::clone(&client);
+                let pb = Arc::clone(&prefer_bridge);
                 let tgt = target_clone.clone();
                 let canary = Arc::clone(&canary_cell);
                 let tok = probe_token.clone();
                 async move {
-                    run_single_probe(priority, kind, &tgt, &cli, &canary, tok.as_ref()).await
+                    run_single_probe(priority, kind, &tgt, &cli, &pb, &canary, tok.as_ref()).await
                 }
             })
             .buffer_unordered(4)
@@ -880,6 +896,19 @@ impl PlatformDetector {
             ));
         }
 
+        if low.contains("traboda")
+            || (low.contains("__next_data__")
+                && (low.contains("isdeployable")
+                    || low.contains("flagformat")
+                    || low.contains("challengelisting")
+                    || low.contains("arena.traboda")))
+        {
+            return Some((
+                String::from("traboda"),
+                String::from("Tier 1 HTML marker: Traboda Arena / Next.js CTF"),
+            ));
+        }
+
         for spec in specs {
             if spec
                 .url_patterns
@@ -958,7 +987,7 @@ impl PlatformDetector {
             signals.push(String::from("Tier 2 cookie hint: Flask 'session' -> prioritize CTFd"));
         }
 
-        for default_key in ["gzctf", "ctfd", "rctf"] {
+        for default_key in ["gzctf", "ctfd", "rctf", "traboda"] {
             if !priority.iter().any(|k| k == default_key) {
                 priority.push(default_key.to_owned());
             }
@@ -986,15 +1015,16 @@ impl PlatformDetector {
             mut signals,
         } = ctx;
         let challs_url = resolve_platform_url(&target.base_url, "/api/challenges")?;
-        if let Ok(resp) = self
-            .client
-            .send_safe(
-                SafeRequest::get(challs_url)
-                    .with_header(ACCEPT, HeaderValue::from_static("application/json"))
-                    .with_timeout(Duration::from_secs(10))
-                    .with_max_retries(0),
-            )
-            .await
+        if let Ok(resp) = BridgeClient::send_safe_with_fallback(
+            &self.client,
+            SafeRequest::get(challs_url)
+                .with_header(ACCEPT, HeaderValue::from_static("application/json"))
+                .with_timeout(Duration::from_secs(10))
+                .with_max_retries(0),
+            &self.prefer_bridge,
+            false,
+        )
+        .await
         {
             if resp.waf.is_blocking() {
                 return Ok(Some(DetectionOutcome::Blocked(WafReport::from_verdict(
@@ -1010,7 +1040,9 @@ impl PlatformDetector {
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                let canary = get_or_fetch_canary(canary_cell, target, &self.client).await;
+                let canary =
+                    get_or_fetch_canary(canary_cell, target, &self.client, &self.prefer_bridge)
+                        .await;
                 let matches_canary = canary
                     .as_ref()
                     .is_some_and(|c| c.matches_response(resp.status, &ct, &resp.body));
@@ -1155,6 +1187,20 @@ impl PlatformDetector {
                 }
                 adapter
             }
+            "traboda" => {
+                let adapter = Arc::new(TrabodaAdapter::new(
+                    target.base_url.clone(),
+                    Arc::clone(&self.client),
+                    confidence,
+                ));
+                if self.prefer_bridge.load(Ordering::Relaxed) {
+                    adapter.set_prefer_bridge(true);
+                }
+                if let Some(snap) = snapshot {
+                    adapter.ingest_root_html(&snap.body);
+                }
+                adapter
+            }
             "custom_rest" => {
                 let adapter = Arc::new(CustomRestAdapter::new(
                     target.base_url.clone(),
@@ -1214,6 +1260,9 @@ fn build_prioritized_probes(priority_keys: &[String], specs: &[DeclarativeSpec])
             "rctf" => {
                 out.push(ProbeKind::RctfChalls);
             }
+            "traboda" => {
+                out.push(ProbeKind::TrabodaGraphql);
+            }
             other => {
                 if let Some(spec) = specs.iter().find(|s| s.key == other)
                     && spec.probe.is_some()
@@ -1230,20 +1279,23 @@ async fn get_or_fetch_canary(
     cell: &OnceCell<Option<CanaryBaseline>>,
     target: &NormalizedTarget,
     client: &CtfHttpClient,
+    prefer_bridge: &AtomicBool,
 ) -> Option<CanaryBaseline> {
     cell.get_or_init(|| async move {
         let suffix = random_hex(8);
         let canary_path = format!("/__ctf_canary_404_{suffix}");
         let url = resolve_platform_url(&target.base_url, &canary_path).ok()?;
-        let resp = client
-            .send_safe(
-                SafeRequest::get(url)
-                    .with_header(ACCEPT, HeaderValue::from_static("application/json"))
-                    .with_timeout(Duration::from_secs(8))
-                    .with_max_retries(0),
-            )
-            .await
-            .ok()?;
+        let resp = BridgeClient::send_safe_with_fallback(
+            client,
+            SafeRequest::get(url)
+                .with_header(ACCEPT, HeaderValue::from_static("application/json"))
+                .with_timeout(Duration::from_secs(8))
+                .with_max_retries(0),
+            prefer_bridge,
+            false,
+        )
+        .await
+        .ok()?;
         Some(CanaryBaseline::from_response(canary_path, &resp))
     })
     .await
@@ -1255,10 +1307,109 @@ async fn run_single_probe(
     kind: ProbeKind,
     target: &NormalizedTarget,
     client: &CtfHttpClient,
+    prefer_bridge: &AtomicBool,
     canary_cell: &OnceCell<Option<CanaryBaseline>>,
     token: Option<&SecretString>,
 ) -> ProbeOutcome {
     let key = kind.key().to_owned();
+    if matches!(kind, ProbeKind::TrabodaGraphql) {
+        let Ok(url) = resolve_platform_url(&target.base_url, "/api/graphql/") else {
+            return ProbeOutcome {
+                priority,
+                key,
+                matched: false,
+                signal: None,
+                waf_block: None,
+                auth_wall_status: None,
+                whale_detected: false,
+            };
+        };
+        let payload = json!({
+            "id": TRABODA_ME_QUERY_ID,
+            "variables": Value::Null,
+        });
+        let Ok(req) = MutationRequest::post(url.clone())
+            .with_header(ACCEPT, HeaderValue::from_static("application/json"))
+            .with_header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .with_json(&payload)
+        else {
+            return ProbeOutcome {
+                priority,
+                key,
+                matched: false,
+                signal: None,
+                waf_block: None,
+                auth_wall_status: None,
+                whale_detected: false,
+            };
+        };
+        let Ok(resp) = BridgeClient::send_mutation_with_fallback(
+            client,
+            req.with_timeout(Duration::from_secs(8)),
+            prefer_bridge,
+            true,
+        )
+        .await
+        else {
+            return ProbeOutcome {
+                priority,
+                key,
+                matched: false,
+                signal: None,
+                waf_block: None,
+                auth_wall_status: None,
+                whale_detected: false,
+            };
+        };
+        if resp.waf.is_blocking() {
+            return ProbeOutcome {
+                priority,
+                key,
+                matched: false,
+                signal: Some(format!(
+                    "probe {} hit WAF block (HTTP {})",
+                    url.path(),
+                    resp.status
+                )),
+                waf_block: Some(WafReport::from_verdict(
+                    &resp.waf,
+                    resp.status,
+                    &resp.final_url,
+                )),
+                auth_wall_status: None,
+                whale_detected: false,
+            };
+        }
+        if resp.status == 200
+            && let Ok(json) = resp.json::<Value>()
+            && json
+                .get("data")
+                .and_then(Value::as_object)
+                .is_some_and(|d| d.contains_key("me") || d.contains_key("challenges"))
+        {
+            return ProbeOutcome {
+                priority,
+                key,
+                matched: true,
+                signal: Some(String::from(
+                    "Tier 3 probe: POST /api/graphql/ matched Traboda Arena persisted query",
+                )),
+                waf_block: None,
+                auth_wall_status: None,
+                whale_detected: false,
+            };
+        }
+        return ProbeOutcome {
+            priority,
+            key,
+            matched: false,
+            signal: None,
+            waf_block: None,
+            auth_wall_status: None,
+            whale_detected: false,
+        };
+    }
+
     let (url_res, extra_headers) = match &kind {
         ProbeKind::GzctfConfig => (resolve_origin_url(&target.origin_url, "/api/config"), None),
         ProbeKind::GzctfGames => (
@@ -1284,6 +1435,10 @@ async fn run_single_probe(
         }
         ProbeKind::RctfChalls => (
             resolve_platform_url(&target.base_url, "/api/v1/challs"),
+            None,
+        ),
+        ProbeKind::TrabodaGraphql => (
+            resolve_platform_url(&target.base_url, "/api/graphql/"),
             None,
         ),
         ProbeKind::Declarative(spec) => {
@@ -1328,7 +1483,8 @@ async fn run_single_probe(
         req = req.with_headers(hdrs);
     }
 
-    let Ok(resp) = client.send_safe(req).await else {
+    let Ok(resp) = BridgeClient::send_safe_with_fallback(client, req, prefer_bridge, false).await
+    else {
         return ProbeOutcome {
             priority,
             key,
@@ -1379,7 +1535,7 @@ async fn run_single_probe(
         None
     };
 
-    let canary = get_or_fetch_canary(canary_cell, target, client).await;
+    let canary = get_or_fetch_canary(canary_cell, target, client, prefer_bridge).await;
     if let Some(ref baseline) = canary {
         if baseline.is_wildcard_waf_block()
             && baseline.matches_response(resp.status, &ct, &resp.body)
@@ -2027,6 +2183,104 @@ mod tests {
         ));
 
         server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn detects_traboda_via_tier1_html_and_tier3_graphql_probe() -> CtfResult<()> {
+        let client = Arc::new(CtfHttpClient::new(ClientConfig::default())?);
+        let detector = PlatformDetector::new(client)?;
+        let target = NormalizedTarget::parse("https://ctf.bi0s.in/challenges")?;
+        let snapshot = RootSnapshot {
+            status: 200,
+            final_url: target.base_url.clone(),
+            headers: HeaderMap::new(),
+            body: String::from(
+                "<html><title>bi0sCTF 2026</title><body><script id=\"__NEXT_DATA__\">{\"traboda\":true}</script></body></html>",
+            ),
+            waf: WafVerdict::None,
+            set_cookie_names: HashSet::new(),
+            html_title: Some(String::from("bi0sCTF 2026")),
+        };
+
+        let tier1 = detector
+            .detect_with_snapshot(&target, &snapshot, &DetectionOptions::default())
+            .await?;
+        assert!(matches!(
+            tier1,
+            DetectionOutcome::Detected { ref info, .. }
+                if info.platform_key == "traboda" && info.display_name == "bi0sCTF 2026"
+        ));
+
+        let forced = detector
+            .detect(
+                "https://ctf.bi0s.in/",
+                &DetectionOptions {
+                    force_platform: Some(String::from("traboda")),
+                    ..DetectionOptions::default()
+                },
+            )
+            .await?;
+        assert!(matches!(
+            forced,
+            DetectionOutcome::Detected { ref info, .. } if info.platform_key == "traboda"
+        ));
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| CtfError::io("bind traboda detector mock", e))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| CtfError::io("traboda detector mock local_addr", e))?;
+        let srv = tokio::spawn(async move {
+            for _ in 0..16 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let raw = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[]));
+                    let first_line = raw.lines().next().unwrap_or("");
+                    let (status_line, ct, body) = if first_line.starts_with("GET / ") {
+                        ("HTTP/1.1 200 OK", "text/html", "<html><title>Custom Arena</title></html>")
+                    } else if first_line.starts_with("POST /api/graphql/ ") {
+                        (
+                            "HTTP/1.1 200 OK",
+                            "application/json",
+                            r#"{"data":{"me":{"contestant":{"id":"1"}}}}"#,
+                        )
+                    } else {
+                        ("HTTP/1.1 404 Not Found", "text/plain", "")
+                    };
+                    let resp = format!(
+                        "{status_line}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let base_str = format!("http://{addr}/");
+        let mock_client = Arc::new(CtfHttpClient::new(ClientConfig {
+            base_url: Some(Url::parse(&base_str)?),
+            ssrf_policy: SsrfPolicy::AllowPrivateOrigin {
+                allow_private_redirects: true,
+            },
+            ..ClientConfig::default()
+        })?);
+        let mock_detector = PlatformDetector::new(mock_client)?;
+        let tier3 = mock_detector
+            .detect(&base_str, &DetectionOptions::default())
+            .await?;
+        assert!(matches!(
+            tier3,
+            DetectionOutcome::Detected { ref info, .. } if info.platform_key == "traboda"
+        ));
+
+        srv.abort();
         Ok(())
     }
 }

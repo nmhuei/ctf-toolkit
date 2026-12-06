@@ -1031,3 +1031,147 @@ async fn zero_copy_decode_cancel_safe_client_timeout_and_shutdown_and_wait()
     assert!(!sock_path.exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn send_http_via_uds_returns_http_response_with_waf_classification_and_skips_loopback()
+-> Result<(), Box<dyn std::error::Error>> {
+    let loopback = url::Url::parse("http://127.0.0.1:18080/api/challenges")?;
+    let skipped = BridgeClient::send_http_via_bridge("GET", &loopback, Vec::new(), None, 5_000)
+        .await?;
+    assert!(skipped.is_none());
+
+    let unique = format!(
+        "ctf-net-bridge-http-{}-{}.sock",
+        std::process::id(),
+        rand::random::<u32>()
+    );
+    let sock_path = std::env::temp_dir().join(unique);
+    let token = "http-helper-bridge-token";
+    let handle = BridgeDaemon::start(BridgeDaemonConfig {
+        uds_path: sock_path.clone(),
+        ws_bind_addr: "127.0.0.1:0".parse()?,
+        token: token.to_string(),
+    })
+    .await?;
+
+    let target_url = url::Url::parse("https://ctf.example.org/api/graphql/")?;
+    let no_ext = BridgeClient::send_http_via_uds(
+        &sock_path,
+        token,
+        "POST",
+        &target_url,
+        vec![("content-type".to_string(), "application/json".to_string())],
+        Some(br#"{"id":"test"}"#.to_vec()),
+        3_000,
+    )
+    .await?;
+    assert!(no_ext.is_none());
+
+    let ws_url = format!("ws://{}/ws", handle.ws_addr());
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await?;
+    let hs_bytes = serde_json::to_vec(&HandshakePayload {
+        token: token.to_string(),
+        client: "extension".to_string(),
+    })?;
+    ws.send(Message::Binary(encode_frame(&BridgeFrame::control(
+        FrameKind::Handshake,
+        0,
+        hs_bytes,
+    ))?))
+    .await?;
+    let _ = ws.next().await;
+
+    let ext_task = tokio::spawn(async move {
+        for idx in 0..2u8 {
+            let Some(Ok(Message::Binary(raw))) = ws.next().await else {
+                break;
+            };
+            let Ok((frame, _)) = decode_frame(&raw) else {
+                break;
+            };
+            let sid = frame.stream_id;
+            let (status, headers, body_bytes): (u16, Vec<(String, String)>, Vec<u8>) = if idx == 0 {
+                (
+                    200,
+                    vec![("content-type".to_string(), "application/json".to_string())],
+                    br#"{"data":{"ok":true}}"#.to_vec(),
+                )
+            } else {
+                (
+                    403,
+                    vec![
+                        ("content-type".to_string(), "text/html".to_string()),
+                        ("cf-mitigated".to_string(), "challenge".to_string()),
+                    ],
+                    b"<html><title>Just a moment...</title></html>".to_vec(),
+                )
+            };
+            let hdr_payload = serde_json::to_vec(&BridgeResponseHeaders { status, headers })
+                .unwrap_or_default();
+            if let Ok(enc) = encode_frame(&BridgeFrame {
+                kind: FrameKind::StreamHeaders,
+                flags: 0,
+                stream_id: sid,
+                seq: 0,
+                priority: FramePriority::Interactive,
+                payload: Bytes::from(hdr_payload),
+            }) {
+                let _ = ws.send(Message::Binary(enc)).await;
+            }
+            if let Ok(enc) = encode_frame(&BridgeFrame {
+                kind: FrameKind::StreamData,
+                flags: 0,
+                stream_id: sid,
+                seq: 1,
+                priority: FramePriority::Interactive,
+                payload: Bytes::from(body_bytes),
+            }) {
+                let _ = ws.send(Message::Binary(enc)).await;
+            }
+            if let Ok(enc) = encode_frame(&BridgeFrame {
+                kind: FrameKind::StreamEnd,
+                flags: FLAG_FIN,
+                stream_id: sid,
+                seq: 2,
+                priority: FramePriority::Interactive,
+                payload: Bytes::new(),
+            }) {
+                let _ = ws.send(Message::Binary(enc)).await;
+            }
+        }
+    });
+
+    let ok_resp = BridgeClient::send_http_via_uds(
+        &sock_path,
+        token,
+        "POST",
+        &target_url,
+        vec![("content-type".to_string(), "application/json".to_string())],
+        Some(br#"{"id":"test"}"#.to_vec()),
+        3_000,
+    )
+    .await?;
+    let ok_resp = ok_resp.ok_or_else(|| CtfError::internal("expected bridged 200 response"))?;
+    assert_eq!(ok_resp.status, 200);
+    assert!(!ok_resp.waf.is_blocking());
+    assert_eq!(ok_resp.text_lossy(), r#"{"data":{"ok":true}}"#);
+
+    let waf_resp = BridgeClient::send_http_via_uds(
+        &sock_path,
+        token,
+        "GET",
+        &target_url,
+        Vec::new(),
+        None,
+        3_000,
+    )
+    .await?;
+    let waf_resp = waf_resp.ok_or_else(|| CtfError::internal("expected bridged 403 WAF response"))?;
+    assert_eq!(waf_resp.status, 403);
+    assert!(waf_resp.waf.is_blocking());
+
+    let _ = ext_task.await;
+    handle.shutdown_and_wait(Duration::from_secs(2)).await;
+    assert!(!sock_path.exists());
+    Ok(())
+}
