@@ -1,16 +1,17 @@
 {
   "manifest_version": 3,
   "name": "CTF Operations Bridge",
-  "version": "1.0.0",
-  "description": "Bypass Cloudflare & forward network requests from CTF CLI toolkit",
+  "version": "4.0.0",
+  "description": "Forward authenticated browser fetch requests to the local Rust v4 CTF CLI bridge daemon",
   "permissions": [
     "cookies",
     "storage",
-    "declarativeNetRequest",
+    "alarms",
     "activeTab"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background/service_worker.js",
@@ -18,7 +19,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "CTF Operations Bridge",
+    "default_title": "CTF Operations Bridge (v4)",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

@@ -142,6 +142,17 @@ body {
   color: var(--text);
 }
 
+.error-banner {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+  font-size: 10px;
+  word-break: break-word;
+}
+
 .footer {
   text-align: center;
   font-size: 10px;

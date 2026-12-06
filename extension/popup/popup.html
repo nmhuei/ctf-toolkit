@@ -3,38 +3,54 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CTF Operations Bridge</title>
+  <title>CTF Operations Bridge (v4)</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <div class="header">
-    <div class="title">⚡ CTF BRIDGE</div>
+    <div class="title">CTF BRIDGE v4</div>
     <div id="status-indicator" class="status disconnected">DISCONNECTED</div>
   </div>
 
   <div class="card">
     <div class="row">
-      <span class="label">Bridge Port:</span>
-      <span class="value" id="port-display">18765</span>
+      <span class="label">WebSocket:</span>
+      <span class="value" id="port-display">127.0.0.1:18765</span>
     </div>
     <div class="row">
       <span class="label">Requests Forwarded:</span>
       <span class="value" id="req-count">0</span>
     </div>
+    <div class="row">
+      <span class="label">Token:</span>
+      <span class="value" id="token-state">Not set</span>
+    </div>
+  </div>
+
+  <div id="error-banner" class="error-banner" style="display:none;"></div>
+
+  <div class="form-group">
+    <label for="port-input">Bridge Port:</label>
+    <input type="number" id="port-input" min="1" max="65535" value="18765" />
   </div>
 
   <div class="form-group">
-    <label for="token-input">Bridge Token (Optional):</label>
-    <input type="password" id="token-input" placeholder="Auto-detect from ~/.config" />
+    <label for="token-input">Bridge Token (~/.config/ctf_toolkit/bridge.token):</label>
+    <input type="password" id="token-input" placeholder="Paste bridge.token from ctf bridge start" />
+  </div>
+
+  <div class="form-group">
+    <label for="hosts-input">Allowed Hosts (optional, comma-separated):</label>
+    <input type="text" id="hosts-input" placeholder="e.g. ctf.bi0s.in (blank = all http/https)" />
   </div>
 
   <div class="actions">
-    <button id="btn-save" class="btn primary">Lưu & Kết nối lại</button>
-    <button id="btn-refresh" class="btn secondary">Làm mới</button>
+    <button id="btn-save" class="btn primary">Lưu & Kết nối</button>
+    <button id="btn-refresh" class="btn secondary">Kết nối lại</button>
   </div>
 
   <div class="footer">
-    <span>UCS_ExOdia CTF Framework</span>
+    <span>UCS_ExOdia CTF Toolkit · Binary Protocol v4</span>
   </div>
 
   <script src="popup.js"></script>

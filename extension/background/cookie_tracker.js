@@ -1,7 +1,3 @@
-/**
- * Cookie Tracker: Broadcasts fresh CTF platform cookies (cf_clearance, session) to CLI.
- */
-
 export function setupCookieTracker(bridgeClient) {
   if (!chrome.cookies || !chrome.cookies.onChanged) return;
 
@@ -9,11 +5,19 @@ export function setupCookieTracker(bridgeClient) {
     const { cookie, removed } = changeInfo;
     if (removed || !cookie) return;
 
-    const name = cookie.name;
-    const trackedNames = ['cf_clearance', 'session', 'GZCTF_Token', 'XSRF-TOKEN'];
-    if (trackedNames.includes(name) || name.includes('session')) {
+    const name = cookie.name || '';
+    const low = name.toLowerCase();
+    const trackedNames = new Set([
+      'cf_clearance',
+      'session',
+      'gzctf_token',
+      'xsrf-token',
+      'jwt_access_token',
+      'jwt_refresh_token',
+    ]);
+    if (trackedNames.has(low) || low.includes('session')) {
       if (bridgeClient && bridgeClient.connected) {
-        bridgeClient.send('COOKIE_UPDATE', {
+        bridgeClient.sendCookieSync({
           domain: cookie.domain,
           name: cookie.name,
           value: cookie.value,
