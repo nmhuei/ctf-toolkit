@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::artifacts::validate_forward_parity_spec;
+use super::bytes::validate_byte_constraint_spec;
 use super::local_witness::validate_local_witness_spec;
 use super::manifest::{ESCALATE_SCHEMA_VERSION, EscalationMode, StagePlan, TaskManifest};
+use super::recurrence::validate_finite_state_trace_spec;
 use super::{PolicyMode, VerifierKind};
 
 pub const MAX_FORMAL_FILES: usize = 64;
@@ -871,6 +873,26 @@ pub fn preflight_stage_plan(plan: &StagePlan) -> PreflightReport {
                 err.to_string(),
             );
         }
+        if stage.task.kind == VerifierKind::FiniteStateTrace
+            && let Err(err) = validate_finite_state_trace_spec(&stage.task.spec)
+        {
+            push_err(
+                &mut findings,
+                format!("{prefix}.task.spec"),
+                "finite_state_trace_spec_invalid",
+                err.to_string(),
+            );
+        }
+        if stage.task.kind == VerifierKind::ByteConstraint
+            && let Err(err) = validate_byte_constraint_spec(&stage.task.spec)
+        {
+            push_err(
+                &mut findings,
+                format!("{prefix}.task.spec"),
+                "byte_constraint_spec_invalid",
+                err.to_string(),
+            );
+        }
         if stage.task.kind == VerifierKind::PythonRecipe && eff_policy != PolicyMode::StrictMathOnly
         {
             let has_entry = stage
@@ -879,19 +901,33 @@ pub fn preflight_stage_plan(plan: &StagePlan) -> PreflightReport {
                 .get("entrypoint")
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty());
-            let has_vectors = stage
+            let vectors_opt = stage
                 .task
                 .spec
                 .get("test_vectors")
                 .and_then(Value::as_array)
-                .is_some_and(|a| !a.is_empty());
-            if !has_entry || !has_vectors {
+                .filter(|a| !a.is_empty());
+            if !has_entry || vectors_opt.is_none() {
                 push_err(
                     &mut findings,
                     format!("{prefix}.task.spec"),
                     "python_recipe_missing_test_vectors",
                     "python_recipe stage requires non-empty spec.entrypoint and spec.test_vectors (AST-only recipes are rejected to prevent tautology witnesses)",
                 );
+            } else if let Some(vectors) = vectors_opt {
+                for (v_idx, vec_item) in vectors.iter().enumerate() {
+                    let has_expected = vec_item.as_object().is_some_and(|obj| {
+                        obj.contains_key("expected") || obj.contains_key("output")
+                    });
+                    if !has_expected {
+                        push_err(
+                            &mut findings,
+                            format!("{prefix}.task.spec.test_vectors[{v_idx}]"),
+                            "python_recipe_vector_missing_expected",
+                            "python_recipe test vector requires `expected` or `output` field",
+                        );
+                    }
+                }
             }
         }
     }

@@ -41,6 +41,7 @@ pub use manifest::{
     StageWitnessRecord, TaskManifest, TelemetryFeedback, VarDecl, VerifiedHandoff,
     canonical_blake3_hex, canonical_json_string, canonical_json_value,
     expected_spec_and_candidate_hint, merge_spec_patch_for_kind, normalize_candidate_compat,
+    normalize_spec_for_kind,
 };
 pub use number_theory::MAX_PRIMALITY_CHECK_BITS;
 pub use preflight::{

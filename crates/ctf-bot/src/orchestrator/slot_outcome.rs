@@ -34,7 +34,7 @@ use crate::planner::{
     persist_task_decomposition, resolve_formalizer_model, select_cross_family_model,
 };
 use crate::problem::{StallSignal, extract_frame_signature};
-use crate::stages::{MAX_STAGE_TRANSITIONS, is_pure_math_or_artifact_verifier};
+use crate::stages::{MAX_STAGE_TRANSITIONS, StageLedger, is_pure_math_or_artifact_verifier};
 use crate::stream::{
     AgyTurnOutcome, StreamDigestOptions, is_thinking_signature_error, render_digest_markdown,
 };
@@ -345,6 +345,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             ctx.stage_coordinator.clear_plan_with_epoch();
             state.problem_engine.bump_epoch();
             state.stage_ledger.clear_plan_for_monolithic();
+            StageLedger::remove_stale_disk_plan_files(&state.slot_paths.dir);
             state.active_stage_lease = None;
             let _ = state.stage_ledger.save(&state.slot_paths.dir);
             state.fsm.set_stage_phase(StagePhase::Monolithic);
@@ -1464,6 +1465,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                         ctx.stage_coordinator.clear_plan_with_epoch();
                                         state.problem_engine.bump_epoch();
                                         state.stage_ledger.clear_plan_for_monolithic();
+                                        StageLedger::remove_stale_disk_plan_files(
+                                            &state.slot_paths.dir,
+                                        );
                                         state.active_stage_lease = None;
                                         state.active_formal_workspace = None;
                                         state.fsm.set_stage_phase(StagePhase::Monolithic);
@@ -1474,12 +1478,19 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                         let _ = state.problem_engine.save(&state.slot_paths.dir);
                                         let _ =
                                             state.checkpoint.save(&state.slot_paths.checkpoint_json);
+                                        let stage_progress_now = state.stage_progress_snapshot();
+                                        ctx.status_writer.update_and_flush(false, |snap| {
+                                            snap.stage_progress = stage_progress_now;
+                                        });
                                         skip_formalizer_after_replan = true;
                                     } else if state
                                         .stage_ledger
                                         .set_plan(new_sp.as_ref().clone())
                                         .is_ok()
                                     {
+                                        StageLedger::remove_stale_disk_plan_files(
+                                            &state.slot_paths.dir,
+                                        );
                                         ctx.stage_coordinator.sync_plan(new_sp.as_ref());
                                         state.active_stage_lease = None;
                                         state.last_seen_plan_id = Some(new_sp.plan_id.clone());
@@ -1615,6 +1626,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                                     ctx.stage_coordinator.clear_plan_with_epoch();
                                     state.problem_engine.bump_epoch();
                                     state.stage_ledger.clear_plan_for_monolithic();
+                                    StageLedger::remove_stale_disk_plan_files(
+                                        &state.slot_paths.dir,
+                                    );
                                     state.active_stage_lease = None;
                                     state.active_formal_workspace = None;
                                     state.fsm.set_stage_phase(StagePhase::Monolithic);

@@ -275,6 +275,8 @@ pub struct StageProgressSnapshot {
     pub active_stage: Option<String>,
     pub stage_phase: Option<String>,
     pub formalizer_refinements: u32,
+    #[serde(default)]
+    pub plan_epoch: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

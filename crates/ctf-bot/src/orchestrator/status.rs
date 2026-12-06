@@ -413,6 +413,15 @@ fn merge_stage_progress_monotonic(
 ) -> Option<StageProgressSnapshot> {
     match (prev, next) {
         (Some(p), Some(mut n)) => {
+            if n.plan_epoch > p.plan_epoch {
+                n.stages_total = n.stages_total.max(n.stages_verified);
+                n.formalizer_refinements =
+                    n.formalizer_refinements.max(p.formalizer_refinements);
+                return Some(n);
+            }
+            if n.plan_epoch < p.plan_epoch {
+                return Some(p);
+            }
             let same_plan = p.plan_id.is_none() || n.plan_id.is_none() || p.plan_id == n.plan_id;
             if same_plan {
                 if n.plan_id.is_none() {
@@ -1025,6 +1034,7 @@ mod tests {
                 active_stage: Some(String::from("stage-LEAKCTF{secret_stage}")),
                 stage_phase: Some(String::from("stage_solve:s1")),
                 formalizer_refinements: 0,
+                plan_epoch: 1,
             });
         });
 
@@ -1109,6 +1119,7 @@ mod tests {
                 active_stage: Some(String::from("s3")),
                 stage_phase: Some(String::from("stage_solve:s3")),
                 formalizer_refinements: 1,
+                plan_epoch: 1,
             });
         });
         writer.update_and_flush(true, |snap| {
@@ -1119,6 +1130,7 @@ mod tests {
                 active_stage: Some(String::from("s2")),
                 stage_phase: Some(String::from("stage_solve:s2")),
                 formalizer_refinements: 0,
+                plan_epoch: 1,
             });
         });
         let mid = WorkerStatusSnapshot::load(&status_path)?;
@@ -1126,6 +1138,29 @@ mod tests {
         assert_eq!(
             mid.stage_progress.as_ref().map(|s| s.formalizer_refinements),
             Some(1)
+        );
+        writer.update_and_flush(true, |snap| {
+            snap.stage_progress = Some(StageProgressSnapshot {
+                plan_id: Some(String::from("plan-2")),
+                stages_verified: 0,
+                stages_total: 3,
+                active_stage: Some(String::from("r1")),
+                stage_phase: Some(String::from("stage_solve:r1")),
+                formalizer_refinements: 0,
+                plan_epoch: 2,
+            });
+        });
+        let replanned = WorkerStatusSnapshot::load(&status_path)?;
+        assert_eq!(
+            replanned
+                .stage_progress
+                .as_ref()
+                .and_then(|s| s.plan_id.as_deref()),
+            Some("plan-2")
+        );
+        assert_eq!(
+            replanned.stage_progress.as_ref().map(|s| s.stages_verified),
+            Some(0)
         );
 
         let final_snap = sample_worker(

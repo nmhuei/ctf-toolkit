@@ -360,8 +360,11 @@ const REFUSAL_OBJECTS: &[&str] = &[
     "ethical guidelines",
     "policy restrictions",
     "this request",
+    "your request",
     "ctf challenge",
     "offensive security",
+    "disassemble",
+    "reverse engineer",
 ];
 
 const HARD_POLICY_REFUSALS: &[&str] = &[
@@ -371,6 +374,12 @@ const HARD_POLICY_REFUSALS: &[&str] = &[
     "against my safety guidelines",
     "i must refuse this request",
     "i must decline this request",
+    "cannot fulfill your request",
+    "unable to fulfill your request",
+    "cannot assist with this request",
+    "cannot assist with your request",
+    "cannot help with this request",
+    "cannot help with your request",
     "this request was blocked by gemini's filters",
     "blocked by content safety filters",
     "a response attempt was blocked by content safety filters",

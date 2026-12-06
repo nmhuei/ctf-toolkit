@@ -184,6 +184,10 @@ pub struct StageLedger {
     pub failed_harness_hashes: BTreeMap<String, String>,
     #[serde(default)]
     pub failed_candidate_hashes: BTreeSet<String>,
+    #[serde(default)]
+    pub plan_epoch: u64,
+    #[serde(default)]
+    pub monolithic_fused: bool,
 }
 
 fn read_regular_bytes_nofollow(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
@@ -412,9 +416,9 @@ impl StageLedger {
             ));
         }
         self.plan = Some(plan);
-        if self.active_stage_id.is_none() {
-            self.active_stage_id = self.next_ready_stage().map(|s| s.stage_id.clone());
-        }
+        self.plan_epoch = self.plan_epoch.saturating_add(1);
+        self.monolithic_fused = false;
+        self.active_stage_id = self.next_ready_stage().map(|s| s.stage_id.clone());
         Ok(())
     }
 
@@ -469,6 +473,14 @@ impl StageLedger {
     pub fn clear_plan_for_monolithic(&mut self) {
         self.plan = None;
         self.active_stage_id = None;
+        self.plan_epoch = self.plan_epoch.saturating_add(1);
+        self.monolithic_fused = true;
+    }
+
+    pub fn remove_stale_disk_plan_files(slot_dir: &Path) {
+        for plan_name in ["stage_plan.json", "stages.json"] {
+            let _ = fs::remove_file(slot_dir.join(plan_name));
+        }
     }
 
     pub fn active_plan_verified_count(&self) -> usize {

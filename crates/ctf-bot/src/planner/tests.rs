@@ -1748,7 +1748,9 @@ fn surgical_repair_local_env_exports_brief_and_dynamic_tail_keep_prefix_stable()
     assert!(local_env.contains("http://127.0.0.1:19999/cb"));
     assert!(local_env.contains("Active Service Endpoint"));
     assert!(local_env.contains("epoch-7a9b"));
-    assert!(local_env.contains("`10.0.0.1:9000`, `10.0.0.2:9000`"));
+    assert!(local_env.contains("2 prior container endpoint(s) rotated and invalidated"));
+    assert!(!local_env.contains("10.0.0.1:9000"));
+    assert!(!local_env.contains("10.0.0.2:9000"));
     for blocked in [
         "SSRF",
         "XSS",

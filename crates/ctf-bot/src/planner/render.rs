@@ -544,13 +544,13 @@ pub fn render_local_env_section(
     }
     if let Some(ep) = epoch_clean {
         lines.push(format!(
-            "- Active Service Endpoint: `{ep}` (if the service restarts on a new endpoint, recompute session state from the active service)."
+            "- Active Service Endpoint: `{ep}` (always use `$TARGET_URL` or this active endpoint; prior rotated container endpoints and ephemeral session state are invalidated)."
         ));
     }
     if !dead_clean.is_empty() {
         lines.push(format!(
-            "- Rotated / Dead Hosts (DO NOT CONNECT): {} (expired or unreachable endpoints; target only the current active endpoint).",
-            dead_clean.join(", ")
+            "- Instance Rotation Notice: {} prior container endpoint(s) rotated and invalidated; connect ONLY to the current active endpoint (`$TARGET_URL`).",
+            dead_clean.len()
         ));
     }
     Some(lines.join("\n"))

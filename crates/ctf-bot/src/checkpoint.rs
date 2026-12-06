@@ -2176,9 +2176,26 @@ fn normalize_observed_path(raw: &str, slot_dir: Option<&Path>) -> Option<String>
     }
 }
 
-pub fn is_instance_bound_fact(fact: &str, dead_hosts: &[String]) -> bool {
-    let lower = fact.trim().to_ascii_lowercase();
-    if lower.is_empty() {
+fn normalize_host_authority(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    let after_scheme = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+        .unwrap_or(&lower);
+    let auth = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    auth.strip_suffix(":80")
+        .or_else(|| auth.strip_suffix(":443"))
+        .unwrap_or(auth)
+        .to_owned()
+}
+
+pub fn text_mentions_dead_host(text: &str, dead_hosts: &[String]) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.is_empty() || dead_hosts.is_empty() {
         return false;
     }
     for dead in dead_hosts {
@@ -2186,19 +2203,21 @@ pub fn is_instance_bound_fact(fact: &str, dead_hosts: &[String]) -> bool {
         if !d.is_empty() && lower.contains(&d) {
             return true;
         }
-        if let Some(after_scheme) = d
-            .strip_prefix("http://")
-            .or_else(|| d.strip_prefix("https://"))
-        {
-            let auth = after_scheme
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or_default()
-                .trim();
-            if !auth.is_empty() && lower.contains(auth) {
-                return true;
-            }
+        let auth = normalize_host_authority(&d);
+        if !auth.is_empty() && lower.contains(&auth) {
+            return true;
         }
+    }
+    false
+}
+
+pub fn is_instance_bound_fact(fact: &str, dead_hosts: &[String]) -> bool {
+    let lower = fact.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if text_mentions_dead_host(&lower, dead_hosts) {
+        return true;
     }
     INSTANCE_BOUND_FACT_NEEDLES
         .iter()
@@ -2751,8 +2770,23 @@ impl ContextCheckpoint {
         {
             self.record_dead_host(old_ep);
         }
+        if !new_ep.is_empty() {
+            let new_auth = normalize_host_authority(new_ep);
+            self.dead_hosts.retain(|h| {
+                !h.eq_ignore_ascii_case(new_ep)
+                    && (new_auth.is_empty() || normalize_host_authority(h) != new_auth)
+            });
+        }
         self.instance_endpoint = (!new_ep.is_empty()).then(|| new_ep.to_owned());
         self.instance_generation = self.instance_generation.saturating_add(1);
+        if self
+            .scout_report_excerpt
+            .as_deref()
+            .is_some_and(|ex| is_instance_bound_fact(ex, &self.dead_hosts))
+        {
+            self.scout_report_excerpt = None;
+            self.scout_report_path = None;
+        }
 
         let before_witnesses = self.verified_witnesses.len();
         self.verified_witnesses
@@ -3071,10 +3105,15 @@ impl ContextCheckpoint {
     pub fn record_verified_fact(&mut self, raw_fact: &str) {
         let raw_is_peer = strip_peer_claim_prefix(raw_fact).0;
         let sanitized = sanitize_checkpoint_text(raw_fact);
+        let dead_hosts_snapshot = self.dead_hosts.clone();
         for line in sanitized.lines() {
             let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
             let (line_is_peer, core) = strip_peer_claim_prefix(&collapsed);
-            if core.is_empty() || is_low_signal_fact_line(core) {
+            if core.is_empty()
+                || is_low_signal_fact_line(core)
+                || (!dead_hosts_snapshot.is_empty()
+                    && is_instance_bound_fact(core, &dead_hosts_snapshot))
+            {
                 continue;
             }
             let normalized = if raw_is_peer || line_is_peer {
@@ -3252,10 +3291,13 @@ impl ContextCheckpoint {
             {
                 continue;
             }
+            let has_pie_word = lower
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| matches!(tok, "pie" | "pie_base" | "piebase"));
             let detected = if lower.contains("stage_verified") {
                 Some("stage_verified")
             } else if lower.contains("infoleak")
-                || ((lower.contains("libc") || lower.contains("pie") || lower.contains("leak"))
+                || ((lower.contains("libc") || has_pie_word || lower.contains("leak"))
                     && lower.contains("0x"))
             {
                 Some("infoleak")
@@ -4391,25 +4433,6 @@ impl ContextCheckpoint {
 
         self.append_context_header(&mut out_lines, &mut used_chars);
         self.append_verified_witnesses(&mut out_lines, &mut used_chars);
-
-        if !self.dead_hosts.is_empty() {
-            let formatted: Vec<String> = self
-                .dead_hosts
-                .iter()
-                .rev()
-                .take(6)
-                .map(|h| format!("`{h}`"))
-                .collect();
-            if !formatted.is_empty() {
-                let joined = compact_csv_items(&formatted, ARTIFACTS_LINE_MAX_CHARS);
-                let _ = try_push_budget_line(
-                    &mut out_lines,
-                    &mut used_chars,
-                    format!("- Stale rotated hosts (do not reuse): {joined}"),
-                    pre_facts_cap,
-                );
-            }
-        }
 
         if let Some(err_sig) = &self.last_error_signature {
             let clean = sanitize_checkpoint_text(err_sig)
@@ -5874,7 +5897,8 @@ mod tests {
         );
 
         let full_md = cp.render_handoff_markdown();
-        assert!(full_md.contains("- Stale rotated hosts (do not reuse): `10.0.0.1:31337`"));
+        assert!(!full_md.contains("10.0.0.1:31337"));
+        assert!(cp.dead_hosts.iter().any(|h| h == "10.0.0.1:31337"));
         let clean_md = cp.render_clean_rephrase_handoff_markdown();
         assert!(!clean_md.contains("Stale rotated hosts"));
         assert!(!clean_md.contains("10.0.0.1:31337"));

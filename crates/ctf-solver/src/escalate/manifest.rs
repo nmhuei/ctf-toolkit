@@ -268,7 +268,7 @@ fn upgrade_xor_sparse_rows(src: &Map<String, Value>) -> CtfResult<Option<(Value,
     )))
 }
 
-fn normalize_spec_for_kind(kind: VerifierKind, raw_spec: &Value) -> CtfResult<Value> {
+pub fn normalize_spec_for_kind(kind: VerifierKind, raw_spec: &Value) -> CtfResult<Value> {
     let Some(obj) = raw_spec.as_object() else {
         return Err(CtfError::validation("spec", "task spec must be a JSON object"));
     };

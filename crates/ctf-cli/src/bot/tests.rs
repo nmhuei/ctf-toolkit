@@ -1689,6 +1689,7 @@ fn status_scrubs_pairs_and_active_stage_and_rejects_missing_filter() -> CtfResul
                 active_stage: Some(String::from("leak CUSTOM{ultra_secret_flag_123}")),
                 stage_phase: None,
                 formalizer_refinements: 0,
+                plan_epoch: 1,
             }),
             open_world_mode: false,
             raw_category_label: None,

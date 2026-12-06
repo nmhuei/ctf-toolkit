@@ -234,6 +234,42 @@ fn build_byte_metrics(
     metrics
 }
 
+const BYTE_CONSTRAINT_RULE_KEYS: &[&str] = &[
+    "min_len",
+    "min_length",
+    "max_len",
+    "max_length",
+    "exact_len",
+    "exact_length",
+    "align",
+    "alignment",
+    "allowed_bytes",
+    "allowed_ranges",
+    "forbidden_bytes",
+    "required_subsequences",
+    "forbidden_subsequences",
+    "bytes_at",
+    "fields",
+    "expected_blake3",
+    "expected_sha256",
+];
+
+pub(crate) fn validate_byte_constraint_spec(spec_val: &Value) -> CtfResult<()> {
+    let spec = spec_val
+        .as_object()
+        .ok_or_else(|| CtfError::validation("spec", "byte_constraint spec must be a JSON object"))?;
+    let has_rule = BYTE_CONSTRAINT_RULE_KEYS
+        .iter()
+        .any(|k| spec.get(*k).is_some_and(|v| !v.is_null()));
+    if !has_rule {
+        return Err(CtfError::validation(
+            "spec",
+            "byte_constraint requires at least one spec constraint rule",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn verify_byte_constraint(
     task: &EscalateTask,
     candidate: &Value,

@@ -491,7 +491,7 @@ fn ingest_sibling_stage_plan(
         if state.stage_ledger.all_verified() {
             state.stage_ledger.active_stage_id = None;
             state.fsm.set_stage_phase(StagePhase::Integrate {
-                verified_stages: state.stage_ledger.witnesses.len(),
+                verified_stages: state.stage_ledger.active_plan_verified_count(),
                 total_stages: plan.stages.len(),
             });
         } else if matches!(
@@ -740,7 +740,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         {
             state.stage_ledger.active_stage_id = None;
             state.fsm.set_stage_phase(StagePhase::Integrate {
-                verified_stages: state.stage_ledger.witnesses.len(),
+                verified_stages: state.stage_ledger.active_plan_verified_count(),
                 total_stages: plan.stages.len(),
             });
         } else if let Some(lease) = ctx

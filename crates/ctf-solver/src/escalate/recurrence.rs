@@ -10,6 +10,47 @@ use super::{
     parse_ibig_vec, parse_ubig,
 };
 
+pub(crate) fn validate_finite_state_trace_spec(spec: &Value) -> CtfResult<()> {
+    let start = spec
+        .get("start")
+        .or_else(|| spec.get("initial_state"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if start.is_none() {
+        return Err(CtfError::validation("spec.start", "missing start state"));
+    }
+    let accepting_arr = spec
+        .get("accepting")
+        .or_else(|| spec.get("accept_states"))
+        .or_else(|| spec.get("accepting_states"))
+        .or_else(|| spec.get("accepted_states"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| CtfError::validation("spec.accepting", "missing accepting states"))?;
+    if accepting_arr.is_empty() {
+        return Err(CtfError::validation(
+            "spec.accepting",
+            "accepting states must be non-empty",
+        ));
+    }
+    let transitions_val = spec
+        .get("transitions")
+        .or_else(|| spec.get("edges"))
+        .ok_or_else(|| CtfError::validation("spec.transitions", "missing transitions"))?;
+    let has_transitions = match transitions_val {
+        Value::Array(arr) => !arr.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => false,
+    };
+    if !has_transitions {
+        return Err(CtfError::validation(
+            "spec.transitions",
+            "transitions must be a non-empty array or object",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn verify_finite_state_trace(
     task: &EscalateTask,
     candidate: &Value,

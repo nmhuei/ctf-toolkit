@@ -2127,6 +2127,9 @@ async fn fresh_resume_resets_stage_ledger_rotates_stream_clears_error_and_trigge
     ledger.spec_retry_counts.insert(String::from("s1"), 3);
     ledger
         .formalizer_refinements
+        .insert(String::from("stage_1"), 2);
+    ledger
+        .formalizer_refinements
         .insert(String::from("decomposer_replan"), 2);
     ledger.save(&slot0.dir)?;
 
@@ -2165,7 +2168,13 @@ async fn fresh_resume_resets_stage_ledger_rotates_stream_clears_error_and_trigge
     let reloaded_ledger = StageLedger::load_or_default(&slot0.dir);
     assert_eq!(reloaded_ledger.stage_transitions, 0);
     assert!(reloaded_ledger.spec_retry_counts.is_empty());
-    assert!(reloaded_ledger.formalizer_refinements.is_empty());
+    assert!(!reloaded_ledger.formalizer_refinements.contains_key("stage_1"));
+    assert_eq!(
+        reloaded_ledger
+            .formalizer_refinements
+            .get("decomposer_replan"),
+        Some(&2)
+    );
 
     let task_md = lock_unpoisoned(&captured_task).clone().unwrap_or_default();
     assert!(task_md.contains("Prior verified offset 0x4242"));

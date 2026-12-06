@@ -566,6 +566,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         .await
         .unwrap_or_default();
         for plan in &scanned_stage_artifacts.plans {
+            if state.stage_ledger.monolithic_fused {
+                continue;
+            }
             let is_new_plan = state
                 .stage_ledger
                 .plan
@@ -623,7 +626,14 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 .stage_id
                 .clone()
                 .unwrap_or_else(|| call.task.id.clone());
-            pending_stage_checks.push((sid, call.task.clone(), call.candidate.clone()));
+            let allowed_in_plan = state
+                .stage_ledger
+                .plan
+                .as_ref()
+                .is_some_and(|p| p.stages.iter().any(|n| n.stage_id == sid));
+            if allowed_in_plan {
+                pending_stage_checks.push((sid, call.task.clone(), call.candidate.clone()));
+            }
         }
         for captured in &turn.stage_verify_candidates {
             let sid = &captured.stage_id;

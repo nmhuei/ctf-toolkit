@@ -26,7 +26,9 @@ use crate::bus::{
     BotMessageBus, BusMessageKind, DEFAULT_PEER_DELTA_MAX_CHARS, StagePhase, TechniqueFsm,
     TechniqueState,
 };
-use crate::checkpoint::{ContextCheckpoint, InstanceEpochTransition, PEER_UNVERIFIED_PREFIX};
+use crate::checkpoint::{
+    ContextCheckpoint, InstanceEpochTransition, PEER_UNVERIFIED_PREFIX, text_mentions_dead_host,
+};
 use crate::guard::{ConstantGateTracker, DualLedgerTracker, RepeatTracker, StuckLoopGuard};
 use crate::launcher::LaunchMode;
 use crate::models::{
@@ -496,7 +498,7 @@ impl SlotState {
         let verified = if total > 0 {
             self.stage_ledger.active_plan_verified_count()
         } else {
-            self.stage_ledger.witnesses.len()
+            0
         };
         let refinements: u32 = self
             .stage_ledger
@@ -507,6 +509,7 @@ impl SlotState {
         if total == 0
             && verified == 0
             && refinements == 0
+            && self.stage_ledger.plan_epoch == 0
             && matches!(self.fsm.stage_phase(), StagePhase::Monolithic)
         {
             return None;
@@ -523,6 +526,7 @@ impl SlotState {
                 .or_else(|| self.stage_ledger.active_stage_id.clone()),
             stage_phase: Some(self.fsm.stage_phase().as_label()),
             formalizer_refinements: refinements,
+            plan_epoch: self.stage_ledger.plan_epoch,
         })
     }
 
@@ -1589,10 +1593,14 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
         let mut stage_ledger = StageLedger::load_or_default(&slot_paths.dir);
         if is_fresh_resume {
             stage_ledger.reset_for_fresh_resume();
-            stage_ledger.formalizer_refinements.clear();
+            stage_ledger
+                .formalizer_refinements
+                .retain(|k, _| k == "decomposer_replan");
             let _ = stage_ledger.save(&slot_paths.dir);
         }
-        if item.initial_stage_plan.is_some() || !item.initial_stage_witnesses.is_empty() {
+        if !stage_ledger.monolithic_fused
+            && (item.initial_stage_plan.is_some() || !item.initial_stage_witnesses.is_empty())
+        {
             let _ = stage_ledger.seed_from_persisted(
                 item.initial_stage_plan.clone(),
                 &item.initial_stage_witnesses,
@@ -1615,6 +1623,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             active_decomposed_plan = Some(Arc::new(hydrated));
         }
         if stage_ledger.plan.is_none()
+            && !stage_ledger.monolithic_fused
             && let Some(ref sp) = ctx.initial_decomposed_stage_plan
             && stage_ledger.set_plan(sp.clone()).is_ok()
         {
@@ -1637,37 +1646,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             .unwrap_or_else(|| {
                 ContextCheckpoint::new(item.challenge.id.clone(), 1, ctx.slot_index)
             });
-        let mut rotated_stream_on_resume = false;
-        if is_fresh_resume {
-            if (had_existing_checkpoint || had_existing_stream)
-                && checkpoint.wrapup_salvage_reason.is_none()
-            {
-                let salvage_stream = had_existing_stream
-                    .then_some(slot_paths.solver_stream_ndjson.as_path());
-                let salvage_report = checkpoint.salvage_uncommitted_workspace(
-                    &slot_paths.dir,
-                    salvage_stream,
-                    ctx.compiled_flag_regex.as_ref(),
-                    "fresh_resume_crashed_attempt",
-                );
-                if salvage_report.newly_verified_witnesses > 0 {
-                    for witness in &checkpoint.verified_witnesses {
-                        let _ = stage_ledger.record_verified_witness(witness.clone());
-                    }
-                    let _ = stage_ledger.save(&slot_paths.dir);
-                }
-            }
-            checkpoint.last_error_signature = None;
-            rotated_stream_on_resume =
-                rotate_stale_slot_stream_log(&slot_paths.solver_stream_ndjson, ctx.slot_index);
-            if ctx.slot_index == 0
-                && ctx.shared_worker_paths.solver_stream_ndjson != slot_paths.solver_stream_ndjson
-            {
-                let _ = fs::remove_file(&ctx.shared_worker_paths.solver_stream_ndjson);
-            }
-            checkpoint.refresh_artifacts_on_disk(&slot_paths.dir);
-            let _ = checkpoint.save(&slot_paths.checkpoint_json);
-        }
+        let mut rotated_on_startup = false;
         if let Some(ref ep) = endpoint_id {
             let ep_display = ep
                 .canonical_url
@@ -1676,6 +1655,9 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             let stage_inv = stage_ledger.reconcile_instance_epoch(&ep.endpoint_hash, ep_display);
             let cp_transition = checkpoint.reconcile_instance_epoch(&ep.endpoint_hash, ep_display);
             if !stage_inv.invalidated_stages.is_empty() {
+                let inv_btree: BTreeSet<String> =
+                    stage_inv.invalidated_stages.iter().cloned().collect();
+                ctx.stage_coordinator.evict_verified_stages(&inv_btree);
                 let inv_set: HashSet<&str> = stage_inv
                     .invalidated_stages
                     .iter()
@@ -1687,6 +1669,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             }
             let cp_rotated = matches!(cp_transition, InstanceEpochTransition::Rotated { .. });
             if stage_inv.rotated || !stage_inv.invalidated_stages.is_empty() || cp_rotated {
+                rotated_on_startup = true;
                 let _ = stage_ledger.save(&slot_paths.dir);
                 let _ = checkpoint.save(&slot_paths.checkpoint_json);
                 let dead_hosts_note = if !checkpoint.dead_hosts.is_empty() {
@@ -1727,6 +1710,38 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 );
             }
         }
+        let mut rotated_stream_on_resume = false;
+        if is_fresh_resume {
+            if !rotated_on_startup
+                && (had_existing_checkpoint || had_existing_stream)
+                && checkpoint.wrapup_salvage_reason.is_none()
+            {
+                let salvage_stream = had_existing_stream
+                    .then_some(slot_paths.solver_stream_ndjson.as_path());
+                let salvage_report = checkpoint.salvage_uncommitted_workspace(
+                    &slot_paths.dir,
+                    salvage_stream,
+                    ctx.compiled_flag_regex.as_ref(),
+                    "fresh_resume_crashed_attempt",
+                );
+                if salvage_report.newly_verified_witnesses > 0 {
+                    for witness in &checkpoint.verified_witnesses {
+                        let _ = stage_ledger.record_verified_witness(witness.clone());
+                    }
+                    let _ = stage_ledger.save(&slot_paths.dir);
+                }
+            }
+            checkpoint.last_error_signature = None;
+            rotated_stream_on_resume =
+                rotate_stale_slot_stream_log(&slot_paths.solver_stream_ndjson, ctx.slot_index);
+            if ctx.slot_index == 0
+                && ctx.shared_worker_paths.solver_stream_ndjson != slot_paths.solver_stream_ndjson
+            {
+                let _ = fs::remove_file(&ctx.shared_worker_paths.solver_stream_ndjson);
+            }
+            checkpoint.refresh_artifacts_on_disk(&slot_paths.dir);
+            let _ = checkpoint.save(&slot_paths.checkpoint_json);
+        }
         for witness in &stage_ledger.witnesses {
             let _ = checkpoint.record_verified_witness(witness.clone());
             ctx.stage_coordinator.mark_verified(&witness.stage_id);
@@ -1762,7 +1777,7 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             && let Some(ref plan) = stage_ledger.plan
         {
             fsm.set_stage_phase(StagePhase::Integrate {
-                verified_stages: stage_ledger.witnesses.len(),
+                verified_stages: stage_ledger.active_plan_verified_count(),
                 total_stages: plan.stages.len(),
             });
         } else if matches!(fsm.stage_phase(), StagePhase::Monolithic)
@@ -2411,7 +2426,6 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                     || !matches!(state.rephrase_tier, SafeRephraseTier::None)
                     || state.checkpoint.scout_report_path.is_some()
                     || !state.checkpoint.verified_witnesses.is_empty()
-                    || !state.checkpoint.dead_hosts.is_empty()
                     || !state.checkpoint.scratch_tail_summaries.is_empty()
                     || state.checkpoint.wrapup_salvage_reason.is_some()
                     || !matches!(state.fsm.stage_phase(), StagePhase::Monolithic))
@@ -2464,9 +2478,31 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             );
             let exports_rel = "stages/verified_exports.json";
             let exports_path = state.slot_paths.dir.join(exports_rel);
-            let verified_exports_brief =
+            let mut verified_exports_brief =
                 read_regular_text_bounded(&exports_path, MAX_VERIFIED_EXPORTS_READ_BYTES)
                     .map(|raw| render_verified_exports_brief(exports_rel, &raw));
+            if matches!(state.rephrase_tier, SafeRephraseTier::None) {
+                let state_nb_path = state.slot_paths.dir.join("scratch").join("STATE.md");
+                if let Some(raw_nb) = read_regular_text_bounded(&state_nb_path, 6 * 1024) {
+                    let scrubbed_nb = scrub_sensitive_text(
+                        raw_nb.trim(),
+                        ctx.compiled_flag_regex.as_ref(),
+                        None,
+                    );
+                    if !scrubbed_nb.is_empty()
+                        && !text_mentions_dead_host(&scrubbed_nb, &state.dead_hosts)
+                    {
+                        let capped_nb: String = scrubbed_nb.chars().take(4_800).collect();
+                        let nb_section = format!(
+                            "## Working State Notebook (`scratch/STATE.md`)\n{capped_nb}\n"
+                        );
+                        verified_exports_brief = Some(match verified_exports_brief {
+                            Some(existing) => format!("{existing}\n{nb_section}"),
+                            None => nb_section,
+                        });
+                    }
+                }
+            }
             let dynamic_tail = DynamicTurnTail {
                 local_env_section,
                 verified_exports_brief,
@@ -2475,7 +2511,12 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
             };
 
             let base_turn_timeout = if self.config.budgets.until_solved {
-                if using_opencode {
+                if using_opencode
+                    || item
+                        .triage
+                        .as_ref()
+                        .is_some_and(|t| !t.binaries.is_empty())
+                {
                     ctx.profile.solver_timeout_secs.max(600)
                 } else {
                     ctx.profile.solver_timeout_secs.max(420)
@@ -2573,7 +2614,12 @@ impl<B: BotRunnerBackend + 'static> AgyBotOrchestrator<B> {
                 literal_files: item.literal_files.clone(),
                 literal_urls: item.literal_urls.clone(),
                 disproved_hypotheses: state.disproved_hypotheses.clone(),
-                shared_findings: item.shared_findings.clone(),
+                shared_findings: item
+                    .shared_findings
+                    .iter()
+                    .filter(|f| !text_mentions_dead_host(&f.summary, &state.dead_hosts))
+                    .cloned()
+                    .collect(),
                 attempt: state.attempt,
                 pending_veto: consumed_veto_pin,
                 ai_hints: if matches!(state.rephrase_tier, SafeRephraseTier::None) {

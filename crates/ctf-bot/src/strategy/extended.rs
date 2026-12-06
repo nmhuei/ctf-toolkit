@@ -863,6 +863,15 @@ impl CategoryStrategy for GeneralStrategy {
                     trimmed.chars().take(120).collect(),
                 ));
             }
+            let low = trimmed.to_ascii_lowercase();
+            if (low.contains("protocol") || low.contains("handshake") || low.contains("uds") || low.contains("did ") || low.contains("can id") || low.contains("packet"))
+                && (low.contains("0x") || low.contains("verified") || low.contains("decoded") || low.contains("accepted"))
+            {
+                out.push((
+                    String::from("protocol_state_progress"),
+                    trimmed.chars().take(120).collect(),
+                ));
+            }
             if out.len() >= 6 {
                 break;
             }

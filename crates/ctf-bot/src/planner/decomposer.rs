@@ -10,7 +10,7 @@ use ctf_core::models::ChallengeId;
 use ctf_core::sanitize::{scrub_json_value, scrub_sensitive_text};
 use ctf_solver::escalate::{
     ESCALATE_SCHEMA_VERSION, EscalateTask, PolicyMode, StageNode, StagePlan, VerifierKind,
-    preflight_stage_plan, validate_local_witness_spec, verify_math_task,
+    normalize_spec_for_kind, preflight_stage_plan, validate_local_witness_spec, verify_math_task,
 };
 use ctf_solver::prompt::PromptComposer;
 use ctf_solver::sandbox::{
@@ -1313,6 +1313,10 @@ pub fn decomposed_plan_to_stage_plan(plan: &DecomposedTaskPlan) -> Option<StageP
                             build_grounded_local_witness_spec(&stage_id, &produces),
                         )
                     }
+                } else if let Ok(normalized) =
+                    normalize_spec_for_kind(subtask.proof_kind, explicit)
+                {
+                    (subtask.proof_kind, normalized)
                 } else {
                     (subtask.proof_kind, explicit.clone())
                 }

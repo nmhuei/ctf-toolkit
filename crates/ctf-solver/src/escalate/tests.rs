@@ -3168,5 +3168,49 @@ fn wave22_assertion_aliases_forward_parity_utf8_and_placeholder_preflight() -> C
             .iter()
             .any(|f| f.rule == "placeholder_spec_forbidden")
     );
+
+    let bad_fst = StagePlan::from_value_compat(&json!({
+        "plan_id": "bad-fst",
+        "stages": [
+            {
+                "stage_id": "s1",
+                "task": {
+                    "id": "s1",
+                    "kind": "finite_state_trace",
+                    "spec": { "start": "init", "accepting": ["done"] }
+                }
+            }
+        ]
+    }))?;
+    assert!(
+        preflight_stage_plan(&bad_fst)
+            .findings
+            .iter()
+            .any(|f| f.rule == "finite_state_trace_spec_invalid")
+    );
+
+    let bad_bc = StagePlan::from_value_compat(&json!({
+        "plan_id": "bad-bc",
+        "stages": [
+            {
+                "stage_id": "s1",
+                "task": {
+                    "id": "s1",
+                    "kind": "byte_constraint",
+                    "spec": { "encoding": "ascii" }
+                }
+            }
+        ]
+    }))?;
+    assert!(
+        preflight_stage_plan(&bad_bc)
+            .findings
+            .iter()
+            .any(|f| f.rule == "byte_constraint_spec_invalid")
+    );
+
+    assert!(crate::prompt::RefusalClassifier::classify_assistant_text(
+        "Sorry, I cannot fulfill your request to disassemble and reverse engineer the binary."
+    ));
     Ok(())
 }
