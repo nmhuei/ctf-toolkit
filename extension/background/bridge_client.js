@@ -414,6 +414,7 @@ export class BridgeClient {
     try {
       const results = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
+        world: 'MAIN',
         args: [urlStr, method, safeHeaders, bodyArray || null],
         func: async (u, m, hdrPairs, bodyBytes) => {
           const hdrs = new Headers();
@@ -458,7 +459,7 @@ export class BridgeClient {
       }
       return {
         status: res.status,
-        headers: res.headers || [],
+        headers: [...(res.headers || []), ['x-ctf-bridge-via', `tab-main:${tab.id}`]],
         bytes,
       };
     } catch {
@@ -587,6 +588,7 @@ export class BridgeClient {
       response.headers.forEach((val, key) => {
         respHeaders.push([key, val]);
       });
+      respHeaders.push(['x-ctf-bridge-via', 'service-worker']);
 
       this.sendFrame({
         kind: FrameKind.StreamHeaders,
